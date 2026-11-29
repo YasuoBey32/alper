@@ -48,7 +48,7 @@ export async function GET(req: Request) {
       }
     );
   } catch (error) {
-    console.error('[OSIRIS] GDELT events fetch failed:', error);
+    console.error('[ALPER] GDELT events fetch failed:', error);
     return NextResponse.json(
       { events: [], total: 0, error: 'Failed to fetch GDELT events' },
       { status: 502 }

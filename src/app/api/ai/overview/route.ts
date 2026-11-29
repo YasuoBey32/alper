@@ -299,7 +299,7 @@ async function geminiOverview(mode: Mode, digest: Digest, keys: string[], headli
     const text = result.response.text().trim();
     return text || null;
   } catch (e) {
-    console.warn('[OSIRIS] Gemini overview failed, using heuristic:', e);
+    console.warn('[ALPER] Gemini overview failed, using heuristic:', e);
     return null;
   }
 }

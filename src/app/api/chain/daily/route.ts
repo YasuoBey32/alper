@@ -28,7 +28,7 @@ export async function GET(req: Request) {
       headers: { 'Cache-Control': 'public, s-maxage=1800, stale-while-revalidate=3600' },
     });
   } catch (e) {
-    console.error('[OSIRIS] daily brief failed:', e);
+    console.error('[ALPER] daily brief failed:', e);
     return NextResponse.json({ error: 'Failed to build daily brief' }, { status: 502 });
   }
 }

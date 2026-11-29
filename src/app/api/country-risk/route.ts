@@ -63,7 +63,7 @@ export async function GET() {
         quakeMagnitude = quakeMagnitudeByCountry(data.features || []);
         quakesAvailable = true;
       }
-    } catch (e) { console.warn('[OSIRIS] Suppressed error:', e instanceof Error ? e.message : e); }
+    } catch (e) { console.warn('[ALPER] Suppressed error:', e instanceof Error ? e.message : e); }
 
     return NextResponse.json({
       countries: buildCountryRisk(quakeMagnitude),

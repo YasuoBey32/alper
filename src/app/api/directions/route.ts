@@ -436,7 +436,7 @@ export async function GET(request: Request) {
       headers: { 'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600' },
     });
   } catch (error) {
-    console.error('[OSIRIS] Directions error:', error);
+    console.error('[ALPER] Directions error:', error);
     return NextResponse.json({ error: 'Routing failed' }, { status: 500 });
   }
 }

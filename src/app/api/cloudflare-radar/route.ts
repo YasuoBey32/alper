@@ -188,7 +188,7 @@ export async function GET(req: Request) {
   if (attacksRes.status === 'rejected') errors.push(`attack_origins: ${attacksRes.reason?.message ?? 'failed'}`);
 
   if (outages.length === 0 && attack_origins.length === 0 && errors.length > 0) {
-    console.error('[OSIRIS] Cloudflare Radar fetch failed:', errors.join('; '));
+    console.error('[ALPER] Cloudflare Radar fetch failed:', errors.join('; '));
     return NextResponse.json(
       { configured: true, outages: [], attack_origins: [], error: 'Cloudflare Radar unavailable', errors },
       { status: 502 }

@@ -162,7 +162,7 @@ async function fetchPrice(chain: Chain): Promise<number | null> {
     if (Object.keys(usd).length) priceCache = { at: Date.now(), usd };
     return usd[chain] ?? priceCache?.usd[chain] ?? null;
   } catch (e) {
-    console.warn('[OSIRIS] price lookup failed:', e instanceof Error ? e.message : e);
+    console.warn('[ALPER] price lookup failed:', e instanceof Error ? e.message : e);
     // Serve the last known price rather than blanking the USD column.
     return priceCache?.usd[chain] ?? null;
   }

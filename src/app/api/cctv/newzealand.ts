@@ -88,7 +88,7 @@ async function loadNewZealandCameras(): Promise<CctvCamera[]> {
   if (!res.ok) throw new Error(`NZTA HTTP ${res.status}`);
 
   const cams = parseNzXml(await res.text());
-  console.log(`[OSIRIS] New Zealand cameras — NZTA: ${cams.length}`);
+  console.log(`[ALPER] New Zealand cameras — NZTA: ${cams.length}`);
   return cams;
 }
 

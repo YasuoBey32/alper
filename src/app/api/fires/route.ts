@@ -64,7 +64,7 @@ export async function GET() {
         fires = [...fires, ...volcanoes];
         if (!source) source = 'NASA-EONET';
       }
-    } catch (e) { console.warn('[OSIRIS] Suppressed EONET error:', e instanceof Error ? e.message : e); }
+    } catch (e) { console.warn('[ALPER] Suppressed EONET error:', e instanceof Error ? e.message : e); }
 
     return NextResponse.json({
       fires,

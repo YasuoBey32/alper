@@ -101,7 +101,7 @@ export async function fetchHongKongCameras(): Promise<CctvCamera[]> {
   if (td.length > 0) return td;
 
   // Only reached when the index is down *and* nothing was ever cached.
-  console.warn('[OSIRIS] Hong Kong TD index unavailable — using curated fallback');
+  console.warn('[ALPER] Hong Kong TD index unavailable — using curated fallback');
   return CURATED_FALLBACK.map((cam) => ({
     id: `hk-${cam.id}`,
     lat: cam.lat,

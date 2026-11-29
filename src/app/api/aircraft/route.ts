@@ -262,7 +262,7 @@ export async function GET(request: Request) {
       headers: { 'Cache-Control': 'public, s-maxage=120, stale-while-revalidate=600' },
     });
   } catch (error) {
-    console.error('[OSIRIS] Aircraft lookup error:', error);
+    console.error('[ALPER] Aircraft lookup error:', error);
     return NextResponse.json({ error: 'Aircraft lookup failed' }, { status: 500 });
   }
 }

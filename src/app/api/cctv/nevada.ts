@@ -110,7 +110,7 @@ async function loadNevadaCameras(): Promise<CctvCamera[]> {
   }
 
   const cams = [...seen.values()];
-  console.log(`[OSIRIS] Nevada cameras — NDOT: ${cams.length}`);
+  console.log(`[ALPER] Nevada cameras — NDOT: ${cams.length}`);
   return cams;
 }
 

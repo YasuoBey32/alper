@@ -158,7 +158,7 @@ async function loadLithuaniaCameras(): Promise<CctvCamera[]> {
   ]);
 
   const cams = parseLithuania(features, table);
-  console.log(`[OSIRIS] Lithuania cameras — Via Lietuva: ${cams.length}`);
+  console.log(`[ALPER] Lithuania cameras — Via Lietuva: ${cams.length}`);
   return cams;
 }
 

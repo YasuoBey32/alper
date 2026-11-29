@@ -86,7 +86,7 @@ function ensureLoaded(): Promise<void> {
       for (const [key, entry] of Object.entries(saved)) {
         if (entry && entry.expires > now) cache.set(key, entry);
       }
-      console.log(`[OSIRIS] Nominatim cache restored: ${cache.size} answers from disk`);
+      console.log(`[ALPER] Nominatim cache restored: ${cache.size} answers from disk`);
     } catch { /* first run, or an unreadable snapshot — start empty */ }
   })();
   return loaded;
@@ -114,7 +114,7 @@ async function save(): Promise<void> {
     await fs.writeFile(temporary, JSON.stringify(Object.fromEntries(cache)), 'utf8');
     await fs.rename(temporary, path);
   } catch (error) {
-    console.warn('[OSIRIS] Could not save the Nominatim cache:', error);
+    console.warn('[ALPER] Could not save the Nominatim cache:', error);
   }
 }
 
@@ -178,7 +178,7 @@ export async function nominatim<T>(
          usually a name Nominatim does not hold, and asking again in a second
          is exactly the behaviour that got us noticed. */
       remember(key, null, FAIL_TTL_MS);
-      console.warn(`[OSIRIS] Nominatim ${endpoint} failed:`, error instanceof Error ? error.message : error);
+      console.warn(`[ALPER] Nominatim ${endpoint} failed:`, error instanceof Error ? error.message : error);
       return null;
     } finally {
       queueDepth--;

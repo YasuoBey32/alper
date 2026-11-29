@@ -192,7 +192,7 @@ export async function GET(request: Request) {
       { headers: { 'Cache-Control': 'public, s-maxage=600, stale-while-revalidate=1800' } },
     );
   } catch (error) {
-    console.error('[OSIRIS] Geosearch error:', error);
+    console.error('[ALPER] Geosearch error:', error);
     return NextResponse.json({ results: [], error: 'Search failed' }, { status: 500 });
   }
 }

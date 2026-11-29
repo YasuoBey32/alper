@@ -122,7 +122,7 @@ export async function fetchAutostradeCameras(): Promise<CctvCamera[]> {
 export async function fetchItalyCameras(): Promise<CctvCamera[]> {
   // The motorway list failing must not take the city webcams down with it.
   const motorways = await fetchAutostradeCameras().catch(e => {
-    console.warn('[OSIRIS] Autostrade per l\'Italia failed — absent from this refresh:', e instanceof Error ? e.message : e);
+    console.warn('[ALPER] Autostrade per l\'Italia failed — absent from this refresh:', e instanceof Error ? e.message : e);
     return [] as CctvCamera[];
   });
   return [...SKYLINE_ITALY, ...motorways];

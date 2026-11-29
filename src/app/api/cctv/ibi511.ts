@@ -263,6 +263,6 @@ export async function loadIbi511Cameras(cfg: Ibi511Source): Promise<CctvCamera[]
     throw new Error(`${cfg.source} short read: ${cams.length} of ${first.total}`);
   }
 
-  console.log(`[OSIRIS] ${cfg.source} cameras: ${cams.length} of ${first.total}`);
+  console.log(`[ALPER] ${cfg.source} cameras: ${cams.length} of ${first.total}`);
   return cams;
 }

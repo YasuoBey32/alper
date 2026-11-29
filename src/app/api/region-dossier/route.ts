@@ -48,7 +48,7 @@ export async function placeAt(lat: number, lng: number): Promise<PhotonPlace | n
         const found = json.features?.[0]?.properties;
         return found ? [found] : [];  // open sea has no place, and no dossier
       } catch (e) {
-        console.warn(`[OSIRIS] Photon reverse failed (attempt ${attempt}):`, e instanceof Error ? e.message : e);
+        console.warn(`[ALPER] Photon reverse failed (attempt ${attempt}):`, e instanceof Error ? e.message : e);
         if (attempt === 1) await new Promise(resolve => setTimeout(resolve, 800));
       }
     }
@@ -223,7 +223,7 @@ export async function GET(request: Request) {
               thumbnail: wiki.thumbnail?.source,
             };
           }
-        } catch (e) { console.warn('[OSIRIS] Wikipedia fetch error:', e instanceof Error ? e.message : e); }
+        } catch (e) { console.warn('[ALPER] Wikipedia fetch error:', e instanceof Error ? e.message : e); }
         return null;
       })(),
 

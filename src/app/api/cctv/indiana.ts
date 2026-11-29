@@ -154,7 +154,7 @@ async function loadIndianaCameras(): Promise<CctvCamera[]> {
     cams.push(cam);
   }
 
-  console.log(`[OSIRIS] Indiana cameras — INDOT TrafficWise: ${cams.length}`);
+  console.log(`[ALPER] Indiana cameras — INDOT TrafficWise: ${cams.length}`);
   return cams;
 }
 

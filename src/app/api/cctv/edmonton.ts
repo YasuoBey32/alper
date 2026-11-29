@@ -99,7 +99,7 @@ async function loadEdmontonCameras(): Promise<CctvCamera[]> {
   if (!res.ok) throw new Error(`Edmonton GetCameras HTTP ${res.status}`);
 
   const cams = parseEdmonton(await res.json());
-  console.log(`[OSIRIS] Edmonton cameras — City of Edmonton: ${cams.length}`);
+  console.log(`[ALPER] Edmonton cameras — City of Edmonton: ${cams.length}`);
   return cams;
 }
 

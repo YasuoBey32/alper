@@ -57,7 +57,7 @@ export async function GET(req: Request) {
       { headers: { 'Cache-Control': 'public, s-maxage=300, stale-while-revalidate=600' } }
     );
   } catch (e) {
-    console.error('[OSIRIS] username scan failed:', e);
+    console.error('[ALPER] username scan failed:', e);
     return NextResponse.json(
       { error: e instanceof Error ? e.message : 'Username scan failed' },
       { status: 502 }

@@ -64,7 +64,7 @@ export async function GET(req: Request) {
         });
         send({ type: 'done', ...scan, timestamp: new Date().toISOString() });
       } catch (e) {
-        console.error('[OSIRIS] fingerprint scan failed:', e);
+        console.error('[ALPER] fingerprint scan failed:', e);
         send({ type: 'error', error: e instanceof Error ? e.message : 'Username scan failed' });
       } finally {
         open = false;

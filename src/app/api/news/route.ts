@@ -213,10 +213,14 @@ export function wirePost(item: RssItem, feed: Feed): TelegramPost {
 const wireFeeds = WIRE_FEEDS.map(feed => ({
   channel: feed,
   load: cachedSource<TelegramPost>(`wire:${feed.handle}`, async () => {
-    const res = await fetch(feed.url, {
+    const get = (ua: string) => fetch(feed.url, {
       signal: AbortSignal.timeout(8000),
-      headers: { 'User-Agent': BROWSER_UA, Accept: 'application/rss+xml, application/xml;q=0.9, */*;q=0.8' },
+      headers: { 'User-Agent': ua, Accept: 'application/rss+xml, application/xml;q=0.9, */*;q=0.8' },
     });
+    let res = await get(BROWSER_UA);
+    // Some publishers (The Guardian) refuse a browser UA from a server but
+    // serve an honest feed reader, so retry once as one.
+    if (res.status === 403) res = await get('ALPER/1.0 RSS reader (+https://yusufalper.com.tr)');
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const items = parseRSSItems(await res.text(), feed.name).slice(0, ITEMS_PER_WIRE);
     // Oldest first, as a channel page arrives, so recentPosts takes the newest.

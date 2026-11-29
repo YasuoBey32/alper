@@ -70,7 +70,7 @@ async function loadOregonCameras(): Promise<CctvCamera[]> {
     cams.push(cam);
   }
 
-  console.log(`[OSIRIS] Oregon cameras — ODOT TripCheck: ${cams.length}`);
+  console.log(`[ALPER] Oregon cameras — ODOT TripCheck: ${cams.length}`);
   return cams;
 }
 

@@ -68,7 +68,7 @@ export async function GET() {
 
     return NextResponse.json(result, { headers: CACHE_HEADERS });
   } catch (error) {
-    console.error('[OSIRIS] C2 indicator feed error:', error);
+    console.error('[ALPER] C2 indicator feed error:', error);
     return NextResponse.json({ indicators: [], total: 0, online: 0, error: 'Feed unavailable' }, { status: 500 });
   }
 }

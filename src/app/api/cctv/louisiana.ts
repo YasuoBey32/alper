@@ -136,7 +136,7 @@ async function loadLouisianaCameras(): Promise<CctvCamera[]> {
   }
 
   const cams = [...seen.values()];
-  console.log(`[OSIRIS] Louisiana cameras — LADOTD: ${cams.length}`);
+  console.log(`[ALPER] Louisiana cameras — LADOTD: ${cams.length}`);
   return cams;
 }
 

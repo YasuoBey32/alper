@@ -87,6 +87,6 @@ export async function fetchNetherlandsCameras(): Promise<CctvCamera[]> {
   if (!res.ok) throw new Error(`RWS HTTP ${res.status}`);
 
   const cams = parseRwsCameras(await res.json());
-  console.log(`[OSIRIS] Netherlands cameras — Rijkswaterstaat: ${cams.length}`);
+  console.log(`[ALPER] Netherlands cameras — Rijkswaterstaat: ${cams.length}`);
   return cams;
 }

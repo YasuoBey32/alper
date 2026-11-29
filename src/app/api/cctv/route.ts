@@ -152,12 +152,12 @@ async function subSource(label: string, url: string, timeoutMs: number) {
          — Montreal (403) and Alberta (400) between them pushed Canada past
          12s, so the whole country came back empty on a cold cache. */
       if (res.status >= 400 && res.status < 500) {
-        console.warn(`[OSIRIS] ${label} returned ${res.status} — absent from this refresh, not retried`);
+        console.warn(`[ALPER] ${label} returned ${res.status} — absent from this refresh, not retried`);
         return null;
       }
-      if (attempt === 2) console.warn(`[OSIRIS] ${label} returned ${res.status} — absent from this refresh`);
+      if (attempt === 2) console.warn(`[ALPER] ${label} returned ${res.status} — absent from this refresh`);
     } catch (e) {
-      if (attempt === 2) console.warn(`[OSIRIS] ${label} failed — absent from this refresh:`, e instanceof Error ? e.message : e);
+      if (attempt === 2) console.warn(`[ALPER] ${label} failed — absent from this refresh:`, e instanceof Error ? e.message : e);
     }
   }
   return null;
@@ -347,7 +347,7 @@ async function fetchEuropeCameras(): Promise<any[]> {
   try {
     cams.push(...await fetchNetherlandsCameras());
   } catch (e) {
-    console.warn('[OSIRIS] Netherlands cameras failed — absent from this refresh:', e instanceof Error ? e.message : e);
+    console.warn('[ALPER] Netherlands cameras failed — absent from this refresh:', e instanceof Error ? e.message : e);
   }
 
   cams.push(...await fetchAsfinagCameras());
@@ -594,7 +594,7 @@ function refreshRegion(region: string): Promise<any[]> {
         new Promise<any[]>(resolve => {
           timer = setTimeout(() => {
             timedOut = true;
-            console.warn(`[OSIRIS] cctv:${region} over ${budgetMs}ms — backing off for 300s`);
+            console.warn(`[ALPER] cctv:${region} over ${budgetMs}ms — backing off for 300s`);
             backedOff.set(region, Date.now() + BACKOFF_MS);
             resolve([]);
           }, budgetMs);
@@ -672,7 +672,7 @@ async function persistCatalogue() {
   try {
     await writeSnapshot(currentRegions());
   } catch (error) {
-    console.warn('[OSIRIS] Could not save the camera catalogue:', error);
+    console.warn('[ALPER] Could not save the camera catalogue:', error);
   }
 }
 
@@ -703,8 +703,8 @@ function ensureRestored(): Promise<void> {
     }
     rebuildPayload();
     lastPersistedTotal = cameras;
-    console.log(`[OSIRIS] Camera catalogue restored: ${cameras} cameras from disk`);
-  })().catch(error => { console.warn('[OSIRIS] Could not restore the camera catalogue:', error); });
+    console.log(`[ALPER] Camera catalogue restored: ${cameras} cameras from disk`);
+  })().catch(error => { console.warn('[ALPER] Could not restore the camera catalogue:', error); });
   return restoring;
 }
 
@@ -758,7 +758,7 @@ async function collectRegions(regions: string[]): Promise<{ cameras: Record<stri
   clearTimeout(timer);
 
   const pending = missing.filter(region => !cameras[region]);
-  if (pending.length) console.warn(`[OSIRIS] cctv still filling: ${pending.join(", ")}`);
+  if (pending.length) console.warn(`[ALPER] cctv still filling: ${pending.join(", ")}`);
   return { cameras, pending };
 }
 
@@ -905,7 +905,7 @@ function rebuildInBackground() {
     await collectRegions(ALL_REGIONS());
     rebuildPayload();
     await persistCatalogue();
-  })().catch(error => { console.warn('[OSIRIS] Camera catalogue rebuild failed:', error); })
+  })().catch(error => { console.warn('[ALPER] Camera catalogue rebuild failed:', error); })
     .finally(() => { rebuilding = undefined; });
   return rebuilding;
 }

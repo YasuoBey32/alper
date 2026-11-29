@@ -461,7 +461,7 @@ export function createSatelliteLayer(id: string): CustomLayerInterface & {
     pick(x: number, y: number): number | null {
       if (!gl || !activeShader || !buffer || !lastProjection || count === 0) return null;
       try { pickProgram = programs.get(activeShader, 'pick'); }
-      catch (error) { console.warn('[OSIRIS] Satellite picking unavailable:', error); return null; }
+      catch (error) { console.warn('[ALPER] Satellite picking unavailable:', error); return null; }
       const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
       ensurePickTargets(w, h);
       if (!pickFbo) return null;
@@ -537,7 +537,7 @@ export function createSatelliteLayer(id: string): CustomLayerInterface & {
         orbitProgram = orbitSegments?.length ? programs.get(shader, 'orbit') : null;
         activeShader = shader;
       } catch (err) {
-        console.error('[OSIRIS] satellite layer:', err instanceof Error ? err.message : err);
+        console.error('[ALPER] satellite layer:', err instanceof Error ? err.message : err);
         return;
       }
       if (!program) return;

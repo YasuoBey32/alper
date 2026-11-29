@@ -57,7 +57,7 @@ export async function GET(req: Request) {
       { headers: { 'Cache-Control': 'public, s-maxage=60, stale-while-revalidate=300' } }
     );
   } catch (e) {
-    console.error('[OSIRIS] crypto intel failed:', e);
+    console.error('[ALPER] crypto intel failed:', e);
     return NextResponse.json(
       { error: e instanceof Error ? e.message : 'Wallet lookup failed' },
       { status: 502 }

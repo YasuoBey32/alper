@@ -223,7 +223,7 @@ function loader(region: string, bounds: Bounds, cap: number) {
     }
 
     const cams = [...seen.values()];
-    console.log(`[OSIRIS] ${region} cameras — OpenCCTV: ${cams.length} of ${inRegion.length} in region`);
+    console.log(`[ALPER] ${region} cameras — OpenCCTV: ${cams.length} of ${inRegion.length} in region`);
     return cams;
   };
 }

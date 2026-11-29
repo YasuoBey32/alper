@@ -86,7 +86,7 @@ async function loadMichiganCameras(): Promise<CctvCamera[]> {
     cams.push(cam);
   }
 
-  console.log(`[OSIRIS] Michigan cameras — MDOT MiDrive: ${cams.length}`);
+  console.log(`[ALPER] Michigan cameras — MDOT MiDrive: ${cams.length}`);
   return cams;
 }
 
