@@ -64,7 +64,7 @@ npm start
 4. Uygulamayı aç, adrese `192.168.1.5:3000` yaz ve **BAĞLAN**'a bas.
 5. Paneli internette yayınladıysan (Vercel vb.) direkt o adresi yazabilirsin.
 
-Sunucuyu değiştirmek için uygulamada geri tuşuna bas. APK indirme: [yusufalper.com.tr/alper](https://yusufalper.com.tr/alper/)
+Sunucuyu değiştirmek için uygulamada geri tuşuna bas. APK indirme: [yusufalper.com.tr/alper](https://yusufalper.com.tr/alper/) · [GitHub Releases](https://github.com/YasuoBey32/alper/releases)
 
 ## 🛠️ Sorun Giderme
 
