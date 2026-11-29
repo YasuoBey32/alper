@@ -1,6 +1,8 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
+  /* ALPER: lets phones on the same Wi-Fi (the Android app) open the dev server. */
+  allowedDevOrigins: ["192.168.*.*", "10.*.*.*", "172.*.*.*"],
   turbopack: {
     rules: {
       'maplibre-gl.mjs': {

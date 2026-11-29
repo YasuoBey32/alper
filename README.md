@@ -1,10 +1,26 @@
 # ⬡ ALPER
 
-**Gerçek zamanlı küresel istihbarat paneli** — canlı uçak takibi, 17.000+ CCTV kamera, deprem, yangın, çatışma bölgeleri, uydular ve 7/24 haber yayınları tek bir GPU hızlandırmalı 3D haritada.
+**Gerçek zamanlı küresel istihbarat paneli.** Canlı uçak takibi, 17.000+ CCTV kamera, deprem, yangın, çatışma bölgeleri, uydular, siber saldırı haritası ve 7/24 haber yayınları tek bir GPU hızlandırmalı 3D haritada. Hacker temalı arayüz, radar ekranı ve canlı hava radarı ile.
 
-## 🚀 Hızlı Başlangıç
+![ALPER radar](docs/alper/radar.png)
 
-Gereksinim: [Node.js 20+](https://nodejs.org)
+## ✨ Özellikler
+
+- 🛰️ **3D dünya haritası**: uydu, harita ve 3D arazi görünümleri
+- ✈️ **Canlı uçak takibi**: ticari, özel, jet ve askeri uçuşlar (ADS-B / OpenSky)
+- 📡 **RADAR ekranı**: harita merkezindeki uçakları dönen radar taramasında gösterir; 50 / 100 / 250 / 500 km menzil, askeri hedefler kırmızı
+- 🌧️ **Hava radarı**: RainViewer'ın ücretsiz, anahtarsız küresel yağış radarı; 5 dakikada bir yenilenir
+- 📹 **17.000+ canlı CCTV** kamera, önizlemeleriyle
+- 🌋 Deprem, yangın, hava olayları, radyasyon, GPS karıştırma
+- 🚢 Gemi trafiği, denizaltı kabloları, uydular
+- 🛡️ Siber saldırılar, internet kesintileri, zararlı yazılım akışları
+- 📰 7/24 canlı haber yayınları ve küresel olay akışı
+- 🤖 OI asistanı (isteğe bağlı yapay zekâ anahtarıyla)
+- 🖤 Hacker arayüzü: siyah zemin, neon yeşil, kan kırmızısı, CRT tarama çizgileri, glitch logo, Matrix açılış ekranı
+
+## 🚀 Kurulum
+
+Gereksinim: [Node.js 20+](https://nodejs.org) ve [Git](https://git-scm.com)
 
 ```bash
 git clone https://github.com/YasuoBey32/alper.git
@@ -15,7 +31,47 @@ npm run dev
 
 Tarayıcıda aç: **http://localhost:3000**
 
-Çoğu katman API anahtarı olmadan çalışır. İsteğe bağlı anahtarlar için `.env.example` dosyasını `.env` olarak kopyala.
+Çoğu katman API anahtarı olmadan çalışır. İsteğe bağlı anahtarlar (OpenSky, NASA FIRMS, Cloudflare Radar, yapay zekâ vb.) için `.env.example` dosyasını `.env` olarak kopyalayıp doldur.
+
+Kalıcı (hızlı) çalıştırmak için:
+
+```bash
+npm run build
+npm start
+```
+
+## 🕹️ Nasıl Kullanılır?
+
+| Ne | Nasıl |
+|---|---|
+| Katmanları aç/kapa | Soldaki ikon çubuğu: Havacılık, Deniz, Uydu, CCTV, Hava, Tehditler… her grubun içinden katman seç |
+| **RADAR** | Sağ üstteki kırmızı **RADAR** butonu. Haritayı istediğin bölgeye kaydır, radar o bölgenin merkezini tarar. Menzili 50–500 km arası seç. Paneli sürükleyip taşıyabilirsin |
+| **Hava radarı** | Radar panelindeki **HAVA RADARI** butonu ya da katman panelinde *Weather Radar* |
+| Görünüm | Sol alttaki **3D / 2D** ve **MAP / SAT** düğmeleri |
+| Bir noktayı incele | Haritadaki uçak, gemi, kamera ya da olaya dokun / tıkla |
+| Arama | Sağ çubuktaki büyüteç |
+| Dil | Üstteki **EN / TR** |
+| Geliştirici | Sağ üstteki **GELİŞTİRİCİ** butonu |
+| Kısayollar | `?` tüm kısayollar · `F` tam ekran · `R` görünümü sıfırla |
+
+## 📱 Android Uygulaması (APK)
+
+`ALPER.apk` paneli telefonda tam ekran açar. Panel bir sunucuda çalıştığı için uygulama bir sunucu adresine bağlanır:
+
+1. Bilgisayarında projeyi çalıştır: `npm run dev`
+2. Telefon ile bilgisayar aynı Wi-Fi ağında olsun.
+3. Bilgisayarının yerel IP adresini bul (Windows: `ipconfig`, Mac/Linux: `ip a`), örn. `192.168.1.5`.
+4. Uygulamayı aç, adrese `192.168.1.5:3000` yaz ve **BAĞLAN**'a bas.
+5. Paneli internette yayınladıysan (Vercel vb.) direkt o adresi yazabilirsin.
+
+Sunucuyu değiştirmek için uygulamada geri tuşuna bas. APK indirme: [yusufalper.com.tr/alper](https://yusufalper.com.tr/alper/)
+
+## 🛠️ Sorun Giderme
+
+- **Harita gelmiyor:** internet bağlantını kontrol et, sayfayı yenile. Kurumsal ağlar harita karolarını engelleyebilir.
+- **Uçak yok:** Havacılık katmanlarını aç ya da RADAR'ı aç (otomatik açar). Ücretsiz kaynaklar yoğun saatlerde sınırlı veri verebilir; `.env` içine OpenSky hesabı eklemek veriyi artırır.
+- **`npm install` hatası:** Node.js sürümünün 20 veya üstü olduğundan emin ol (`node -v`).
+- **Telefondan bağlanamıyorum:** iki cihaz aynı ağda mı, bilgisayarın güvenlik duvarı 3000 portuna izin veriyor mu kontrol et.
 
 ## 👨‍💻 Geliştirici
 
