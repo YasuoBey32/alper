@@ -2,7 +2,11 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Radar, X, CloudRain } from 'lucide-react';
+import { Radar, X, CloudRain, Volume2, VolumeX } from 'lucide-react';
+import {
+  startRadarAmbient, stopRadarAmbient, radarPing, radarAlert, radarSweepFx,
+  isRadarMuted, toggleRadarMuted, subscribeRadarMute,
+} from '@/lib/radarAudio';
 
 /*
  * ALPER RADAR — a PPI-style scope. Plots live aircraft (OpenSky / ADS-B feed
@@ -53,8 +57,24 @@ function bearing(a: { lat: number; lng: number }, b: { lat: number; lng: number 
 export default function RadarScope({ flights, center, weatherRadar, onWeatherRadar, onOpen, compact = false }: Props) {
   const [open, setOpen] = useState(false);
   const [range, setRange] = useState(250);
+  const [muted, setMuted] = useState(true);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const sweepRef = useRef(0);
+  const lastPingRef = useRef(0);
+  const lastAlertRef = useRef(0);
+
+  // reflect the shared (persisted) mute state once mounted on the client
+  useEffect(() => {
+    setMuted(isRadarMuted());
+    return subscribeRadarMute(setMuted);
+  }, []);
+
+  // background hacker ambience while the scope is open
+  useEffect(() => {
+    if (!open) return;
+    startRadarAmbient();
+    return () => stopRadarAmbient();
+  }, [open]);
 
   const origin = center ?? { lat: 39.0, lng: 35.0 };
 
@@ -125,7 +145,19 @@ export default function RadarScope({ flights, center, weatherRadar, onWeatherRad
       // contacts
       for (const k of contacts) {
         const crossed = prev <= sw ? k.b > prev && k.b <= sw : k.b > prev || k.b <= sw;
-        if (crossed) lit.set(k.id, now);
+        if (crossed) {
+          const prevT = lit.get(k.id);
+          const fresh = prevT == null || (now - prevT) > 3500;
+          lit.set(k.id, now);
+          // sweep "paints" a target → it beeps; a military contact alarms harder
+          if (fresh && !isRadarMuted()) {
+            if (k.kind === 'military') {
+              if (now - lastAlertRef.current > 1200) { radarAlert(); lastAlertRef.current = now; }
+            } else if (now - lastPingRef.current > 140) {
+              radarPing(false); lastPingRef.current = now;
+            }
+          }
+        }
         const t = lit.get(k.id);
         if (t == null) continue;
         const age = (now - t) / 4000;
@@ -193,9 +225,19 @@ export default function RadarScope({ flights, center, weatherRadar, onWeatherRad
               <div className="flex items-center gap-2 text-[10px] tracking-[0.3em] text-[var(--gold-primary)]">
                 <Radar className="w-3.5 h-3.5" /> ALPER // RADAR
               </div>
+              <div className="flex items-center gap-1">
+              <button
+                onClick={() => { const m = toggleRadarMuted(); if (!m) radarSweepFx(true); }}
+                className={`p-0.5 hover:bg-white/10 ${muted ? 'text-[var(--text-muted)]' : 'text-[var(--gold-primary)]'}`}
+                aria-label={muted ? 'Sesi aç' : 'Sesi kapat'}
+                title={muted ? 'Sesi aç' : 'Sesi kapat'}
+              >
+                {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+              </button>
               <button onClick={() => setOpen(false)} className="p-0.5 hover:bg-white/10" aria-label="Kapat">
                 <X className="w-3.5 h-3.5 text-[var(--text-muted)]" />
               </button>
+              </div>
             </div>
 
             <div className="px-4 pt-3 flex justify-center relative">
@@ -219,7 +261,7 @@ export default function RadarScope({ flights, center, weatherRadar, onWeatherRad
               <div className="border border-[var(--gold-primary)]/20 py-1"><div className="text-[10px] text-[var(--gold-primary)] mt-1">{origin.lat.toFixed(2)},{origin.lng.toFixed(2)}</div><div className="text-[7.5px] text-[var(--text-muted)]">MERKEZ</div></div>
             </div>
 
-            <button onClick={() => onWeatherRadar(!weatherRadar)}
+            <button onClick={() => { radarSweepFx(!weatherRadar); onWeatherRadar(!weatherRadar); }}
               className={`mx-3 mt-2 w-[calc(100%-1.5rem)] flex items-center justify-center gap-2 text-[9px] tracking-widest py-1.5 border ${weatherRadar ? 'border-[#00B0FF] text-[#00B0FF] bg-[#00B0FF]/10' : 'border-white/15 text-white/60 hover:text-white'}`}>
               <CloudRain className="w-3.5 h-3.5" /> HAVA RADARI {weatherRadar ? 'AÇIK' : 'KAPALI'}
             </button>
