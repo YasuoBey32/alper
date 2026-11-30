@@ -111,10 +111,10 @@ function sonarPing(freq: number, level: number, decay: number): void {
   const delay = ctx.createDelay(1.0);
   delay.delayTime.value = 0.26;
   const fb = ctx.createGain();
-  fb.gain.value = 0.42;
+  fb.gain.value = 0.3;
   const echoTone = ctx.createBiquadFilter();
   echoTone.type = 'lowpass';
-  echoTone.frequency.value = freq * 2.2;
+  echoTone.frequency.value = freq * 1.6;
 
   osc.connect(gain);
   osc2.connect(g2).connect(gain);
@@ -128,10 +128,11 @@ function sonarPing(freq: number, level: number, decay: number): void {
   osc.stop(t0 + decay + 0.05); osc2.stop(t0 + decay + 0.05);
 }
 
-/* ── Tekil ping: sweep yeni bir hedefin üstünden geçince ── */
+/* ── Tekil ping: sweep yeni bir hedefin üstünden geçince ──
+   Daha ağır, ciddi bir sonar: alçak perde, uzun kuyruk. */
 export function radarPing(military = false): void {
   if (muted) return;
-  sonarPing(military ? 783.99 : 659.25, military ? 0.26 : 0.2, military ? 0.55 : 0.75);
+  sonarPing(military ? 329.63 : 261.63, military ? 0.24 : 0.19, military ? 0.95 : 1.15);
 }
 
 /* ── Askeri temas: alçalan perdeli "lock-on" sonar alarmı ── */
@@ -140,10 +141,10 @@ export function radarAlert(): void {
   const e = ensureEngine();
   if (!e) return;
   // iki hızlı sonar pingi + alçak bir uyarı vuruşu
-  sonarPing(880, 0.26, 0.4);
+  sonarPing(392, 0.26, 0.7);
   const { ctx, master } = e;
-  const t1 = ctx.currentTime + 0.16;
-  sonarPingAt(587.33, 0.24, 0.5, t1);
+  const t1 = ctx.currentTime + 0.22;
+  sonarPingAt(261.63, 0.24, 0.85, t1);
   // alarmı alttan dolduran kısa alçak darbe
   const sub = ctx.createOscillator();
   const sg = ctx.createGain();
@@ -240,19 +241,19 @@ export function startRadarAmbient(): void {
   droneA.start();
   droneB.start();
 
-  // yavaş neon arpej (pentatonik)
-  const notes = [220, 261.63, 329.63, 392, 329.63, 261.63];
+  // ağır, karanlık motif (alçak minör) — telaşsız, ciddi
+  const notes = [110, 130.81, 146.83, 130.81, 98, 110];
   let step = 0;
   const arpTimer = window.setInterval(() => {
     if (muted) { step = (step + 1) % notes.length; return; }
     const t0 = ctx.currentTime;
     const osc = ctx.createOscillator();
     const g = ctx.createGain();
-    osc.type = 'triangle';
+    osc.type = 'sine';
     osc.frequency.value = notes[step % notes.length];
     g.gain.setValueAtTime(0.0001, t0);
-    g.gain.exponentialRampToValueAtTime(0.045, t0 + 0.05);
-    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.9);
+    g.gain.exponentialRampToValueAtTime(0.05, t0 + 0.12);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.6);
     const dl = ctx.createDelay();
     dl.delayTime.value = 0.28;
     const fb = ctx.createGain();
@@ -263,9 +264,9 @@ export function startRadarAmbient(): void {
     dl.connect(fb).connect(dl);
     dl.connect(bed);
     osc.start(t0);
-    osc.stop(t0 + 1.0);
+    osc.stop(t0 + 1.8);
     step++;
-  }, 620);
+  }, 1100);
 
   const now = ctx.currentTime;
   bed.gain.linearRampToValueAtTime(muted ? 0 : 0.1, now + 1.2);
