@@ -113,7 +113,7 @@ const JET_CRUISE_KTS = 300;
 // data without an API key, so classifyFlight() works on it unchanged. The two
 // providers this route used to fan out to have both stopped returning aircraft:
 //   api.airplanes.live  → 403 on every endpoint (now key-gated)
-//   api.adsb.lol/v2     → 200 but always {"ac":[],"total":0}
+//   api.adsb.lol/v2     → was 200 with empty ac[]; live again as of 2026-11-30 (now a per-region backup)
 //   api.adsb.one/v2     → 403 (checked as a replacement, also unusable)
 // Because both failure modes are silent (403 bodies are discarded, an empty
 // ac[] is indistinguishable from quiet airspace), the fallback path degraded to
@@ -136,7 +136,28 @@ async function fetchAdsbFiRegion(lat: number, lon: number): Promise<any[]> {
     });
     if (res.ok) {
       const data = await res.json();
-      return data.ac || [];
+      // adsb.fi's geographic endpoint answers with `aircraft`, not `ac` (only
+      // /mil uses `ac`). Reading only `ac` made every regional call look empty,
+      // so whenever OpenSky was unavailable the map fell back to military only.
+      return data.ac || data.aircraft || [];
+    }
+    await res.body?.cancel();
+  } catch {}
+  return [];
+}
+
+// adsb.lol's v2 geographic endpoint is serving live data again (checked
+// 2026-11-30) in the same readsb shape, so it backs up adsb.fi per region.
+const ADSBLOL_BASE = 'https://api.adsb.lol/v2';
+
+async function fetchAdsbLolRegion(lat: number, lon: number): Promise<any[]> {
+  try {
+    const res = await stealthFetch(`${ADSBLOL_BASE}/lat/${lat}/lon/${lon}/dist/${ADSB_MAX_DIST}`, {
+      signal: AbortSignal.timeout(12000),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      return data.ac || data.aircraft || [];
     }
     await res.body?.cancel();
   } catch {}
@@ -408,10 +429,12 @@ export async function GET() {
     // 60s maxDuration above.
     if (!openSkyWorked) {
       source = 'regional';
-      console.warn('[ALPER] no OpenSky snapshot — falling back to adsb.fi regional sweep');
+      console.warn('[ALPER] no OpenSky snapshot — falling back to adsb.fi/adsb.lol regional sweep');
 
       for (const r of REGIONS) {
-        ingestAc(await fetchAdsbFiRegion(r.lat, r.lon), allRaw, seenHex);
+        let regional = await fetchAdsbFiRegion(r.lat, r.lon);
+        if (regional.length === 0) regional = await fetchAdsbLolRegion(r.lat, r.lon);
+        ingestAc(regional, allRaw, seenHex);
         await new Promise(resolve => setTimeout(resolve, ADSBFI_GAP_MS));
       }
 
