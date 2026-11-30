@@ -14,6 +14,7 @@ import ScmPanel from '@/components/ScmPanel';
 import SearchBar from '@/components/SearchBar';
 import DirectionsBar, { type RouteResult, type LiveLocation } from '@/components/DirectionsBar';
 import NavigationView from '@/components/NavigationView';
+import CyberAttacksPanel from '@/components/CyberAttacksPanel';
 import FlightWatchPanel, { type WatchedFlight, type FlightTelemetry, type AircraftDetail, type Airport } from '@/components/FlightWatchPanel';
 import type { NavProgress } from '@/lib/navigation';
 import type { LiveDetection } from '@/lib/malware-intel';
@@ -507,6 +508,8 @@ export default function Dashboard() {
     terrain_elevation: false,
     malware: false,
     cyber_attacks: false,
+    /* Live attacks, source → destination (Check Point) + DShield top attacker IPs. */
+    cyber_live: false,
     gdelt_events: false,
     cf_outages: false,
     cf_attacks: false,
@@ -974,6 +977,13 @@ export default function Dashboard() {
     }
   }, []);
 
+  /** /api/cyber → the arrays the map and layer counts read, plus the panel's summary. */
+  const cyberLiveTransform = useCallback((d: any) => ({
+    cyber_live_attacks: d.attacks ?? [],
+    cyber_live_attackers: d.top_attackers ?? [],
+    cyber_live: { aggregates: d.aggregates, counter: d.counter, status: d.status, fetched_at: d.fetched_at },
+  }), []);
+
   // ── PROGRESSIVE DATA LOADING (request-optimized) ──
   useEffect(() => {
     // Priority 1: Core feeds (always needed for panels)
@@ -1130,6 +1140,16 @@ export default function Dashboard() {
       layerFetchedRef.current.add('cyber_attacks');
     }
 
+    // Live cyber attacks — fetched at once on toggle, then polled below.
+    if ((activeLayers as any).cyber_live) {
+      if (!layerFetchedRef.current.has('cyber_live')) {
+        layerFetchedRef.current.add('cyber_live');
+        fetchEndpoint('/api/cyber', cyberLiveTransform);
+      }
+    } else {
+      layerFetchedRef.current.delete('cyber_live');
+    }
+
     /* Mark before awaiting so a re-render mid-flight cannot double-fetch, then
        release the mark if nothing landed — otherwise one failed request leaves
        the layer permanently empty. */
@@ -1197,6 +1217,10 @@ export default function Dashboard() {
         fetchEndpoint('/api/cyber-attacks', d => ({ cyber_attacks: d.indicators }));
         layerFetchedRef.current.add('cyber_attacks');
       }, 300000)); // 5m — a blocklist turns over in hours, not seconds
+    }
+    if ((activeLayers as any).cyber_live) {
+      // Attacks stream in continuously; the server buffers them, so 15 s is enough to look live.
+      intervals.push(setInterval(() => fetchEndpoint('/api/cyber', cyberLiveTransform, undefined, { skipWhenHidden: true }), 15000));
     }
     return () => { intervals.forEach(clearInterval); stopFns.forEach(stop => stop()); };
   }, [activeLayers, fetchEndpoint]);
@@ -1702,6 +1726,23 @@ export default function Dashboard() {
             onRemove={removeWatched}
             onLocate={(lat, lng) => setFlyToLocation({ lat, lng, zoom: 8, ts: Date.now() })}
             onDetail={handleAircraftDetail}
+          />
+        </motion.div>
+      )}
+
+      {/* ── LIVE CYBER ATTACKS ── */}
+      {(activeLayers as any).cyber_live && (
+        <motion.div
+          initial={{ opacity: 0, x: -16 }} animate={{ opacity: 1, x: 0 }}
+          className="absolute top-3 z-[380] w-[min(92vw,290px)] pointer-events-auto
+                     max-h-[calc(100vh-180px)] overflow-y-auto styled-scrollbar"
+          style={{ left: isMobile ? '12px' : watchedFlights.length > 0 ? '420px' : '120px', top: isMobile && watchedFlights.length > 0 ? '140px' : undefined }}
+        >
+          <CyberAttacksPanel
+            summary={data.cyber_live}
+            attacks={data.cyber_live_attacks}
+            attackerCount={data.cyber_live_attackers?.length ?? 0}
+            onLocate={(lat, lng) => setFlyToLocation({ lat, lng, zoom: 4, ts: Date.now() })}
           />
         </motion.div>
       )}

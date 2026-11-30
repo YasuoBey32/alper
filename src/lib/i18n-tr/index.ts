@@ -31,6 +31,7 @@ import { trOsintPanel } from './osintPanel';
 import { trWorldRemote } from './worldRemote';
 import { trArcgisPanel } from './arcgisPanel';
 import { trOiPanel } from './oiPanel';
+import { trCyberAttacksPanel } from './cyberAttacksPanel';
 
 export const translations: Record<string, string> = {
   ...trShell,
@@ -58,4 +59,5 @@ export const translations: Record<string, string> = {
   ...trWorldRemote,
   ...trArcgisPanel,
   ...trOiPanel,
+  ...trCyberAttacksPanel,
 };

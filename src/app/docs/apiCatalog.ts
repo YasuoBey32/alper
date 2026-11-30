@@ -355,6 +355,12 @@ export const API_GROUPS: ApiGroup[] = [
         returns: ['threats', 'stats'],
       },
       {
+        path: '/api/cyber',
+        method: 'GET',
+        summary: 'Live attacks source → destination from Check Point ThreatCloud (server-side SSE buffer), ranked aggregates, today\'s counter, and SANS ISC DShield top attacking IPs geolocated via ip-api.com.',
+        returns: ['attacks', 'aggregates', 'counter', 'status', 'top_attackers', 'fetched_at', 'sources'],
+      },
+      {
         path: '/api/cyber-attacks',
         method: 'GET',
         summary: 'Listed botnet C2 servers from abuse.ch Feodo Tracker — blocklist entries, not observed attacks.',

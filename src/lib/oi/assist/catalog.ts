@@ -302,6 +302,7 @@ export const LAYERS: Record<string, string> = {
   live_clouds: 'live satellite cloud cover',
   terrain_3d: '3D terrain',
   cyber_attacks: 'cyber attack indicators',
+  cyber_live: 'live cyber attacks drawn source → destination (Check Point) and top attacking IPs (SANS DShield)',
   gdelt_events: 'GDELT news events',
   cf_outages: 'internet outages (Cloudflare Radar)',
   malware: 'malware command-and-control servers',

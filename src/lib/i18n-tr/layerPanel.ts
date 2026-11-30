@@ -63,6 +63,8 @@ export const trLayerPanel: Record<string, string> = {
 
   /* ── Network intel ──────────────────────────────────────────────────── */
   'Live Malware': 'Canlı Zararlı Yazılım',
+  'Cyber Attacks': 'Siber Saldırılar',
+  'Check Point live · source → target · DShield': 'Check Point canlı · kaynak → hedef · DShield',
   'Botnet C2 Servers': 'Botnet C2 Sunucuları',
 
   /* ── Net & event intel ──────────────────────────────────────────────── */

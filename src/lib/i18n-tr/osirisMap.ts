@@ -174,4 +174,23 @@ export const trOsirisMap: Record<string, string> = {
   'Military junta vs opposition forces.': 'Askeri cunta ile muhalefet güçleri arasındaki çatışma.',
   'SYRIA': 'SURİYE',
   'Ongoing civil conflict.': 'Süregelen iç çatışma.',
+
+  /* ── Live cyber attacks (Check Point) + DShield top attackers ── */
+  'CYBER ATTACK': 'SİBER SALDIRI',
+  'Exploit': 'İstismar (Exploit)',
+  'Malware': 'Zararlı Yazılım',
+  'Phishing': 'Oltalama (Phishing)',
+  'ORIGIN': 'KAYNAK',
+  'COUNT': 'ADET',
+  'RECEIVED': 'ALINDI',
+  'sec ago': 'sn önce',
+  'min ago': 'dk önce',
+  'h ago': 'sa önce',
+  'Positions are country or state centroids reported by the sensor network, not the hosts themselves.':
+    'Konumlar sensör ağının bildirdiği ülke/eyalet merkezleridir, sunucuların kendisi değil.',
+  'TOP ATTACKER IP': 'EN ÇOK SALDIRAN IP',
+  'TARGETS HIT': 'HEDEF SAYISI',
+  'REPORTS': 'RAPOR',
+  'LAST SEEN': 'SON GÖRÜLME',
+  'Location is IP geolocation (ip-api.com), approximate.': 'Konum IP coğrafi konumudur (ip-api.com), yaklaşıktır.',
 };

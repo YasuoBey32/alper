@@ -22,6 +22,7 @@ import { attachTerrain, type TerrainStatus } from '@/lib/map-terrain';
 
 import { applyMapProjection } from '@/lib/map-projection';
 import { useI18n } from '@/lib/i18n';
+import { cyberTypeColor, cyberTypeLabel, countryName, flagEmoji, greatCircleArc, arcKm, ageParts, CYBER_TYPE_COLORS, CYBER_OTHER_COLOR, CYBER_ATTACKER_COLOR } from '@/lib/cyber-live-view';
 
 /** The catalogue fields the satellite layer and its popup actually read. */
 interface SatelliteRow {
@@ -35,6 +36,19 @@ interface SatelliteRow {
   noradId?: string;
 }
 import 'maplibre-gl/dist/maplibre-gl.css';
+
+/** One row of /api/cyber `attacks`, as the map reads it. */
+interface CyberLiveRow {
+  id: number; name: string; type: string; count: number; received_at: number;
+  src_country: string; src_state: string | null; src_lat: number; src_lng: number;
+  dst_country: string; dst_state: string | null; dst_lat: number; dst_lng: number;
+}
+/** One row of /api/cyber `top_attackers`. */
+interface CyberAttackerRow {
+  ip: string; attacks: number; reports: number; first_seen: string | null; last_seen: string | null;
+  country: string | null; country_code: string | null; city: string | null;
+  lat: number | null; lng: number | null; isp: string | null; org: string | null; as: string | null;
+}
 
 interface OsirisMapProps {
   data: any;
@@ -190,7 +204,10 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
   const alertPinsRef = useRef<AlertPinFeature[]>([]);
   const openAlertPinRef = useRef<((id: string) => void) | null>(null);
   const [mapReady, setMapReady] = useState(false);
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
+  /* Country names in the cyber attack popups follow the interface language. */
+  const langRef = useRef(lang);
+  useEffect(() => { langRef.current = lang; }, [lang]);
   /* Popups and marker labels are HTML built once, inside handlers registered
      on map load, so they would freeze whatever language they were built in.
      They read the translator through this ref instead, which always holds
@@ -442,7 +459,7 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
       createDot(map, 'dot-fire', isGhost ? phantomPurple : '#E65100', 10);
       createDot(map, 'dot-cctv', cameraColor, 10);
 
-      const sources = ['flights','military','jets','private-fl','satellites','earthquakes','gdelt','day-night','cctv','fires','weather','infrastructure','maritime','maritime-choke','maritime-ships','live-news','conflict-zones', 'war-alerts-targets', 'war-alerts-lines', 'balloons', 'radiation', 'ip-sweep-devices', 'ip-sweep-pulse', 'ip-sweep-connections', 'scan-targets', 'sdk-entities', 'sdk-links', 'malware-nodes', 'malware-new', 'network-mesh', 'cyber-heads', 'gdelt-events', 'cf-outages', 'cf-attacks', 'alert-pins'];
+      const sources = ['flights','military','jets','private-fl','satellites','earthquakes','gdelt','day-night','cctv','fires','weather','infrastructure','maritime','maritime-choke','maritime-ships','live-news','conflict-zones', 'war-alerts-targets', 'war-alerts-lines', 'balloons', 'radiation', 'ip-sweep-devices', 'ip-sweep-pulse', 'ip-sweep-connections', 'scan-targets', 'sdk-entities', 'sdk-links', 'malware-nodes', 'malware-new', 'network-mesh', 'cyber-heads', 'cyber-live-arcs', 'cyber-live-heads', 'cyber-live-dst', 'cyber-live-ips', 'gdelt-events', 'cf-outages', 'cf-attacks', 'alert-pins'];
       sources.forEach(s => map.addSource(s, { type: 'geojson', data: EMPTY_FC }));
 
       // ── FLIGHT ROUTE VISUALIZATION SOURCES & LAYERS ──
@@ -596,6 +613,54 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
         'text-field': ['get','malware'], 'text-size': 9, 'text-font': ['JetBrains Mono Bold', 'Open Sans Bold'],
         'text-offset': [0, 1.5], 'text-max-width': 10, 'text-allow-overlap': false,
       }, paint: { 'text-color': '#333333', 'text-halo-color': '#000', 'text-halo-width': 1.5, 'text-opacity': 0.85 }});
+
+      /* ══ LIVE CYBER ATTACKS — Check Point ThreatCloud, source → destination ══
+         Every arc is one attack event the provider reported, drawn along the
+         great circle between the two positions it gives (country or state
+         centroids). Colour is the attack type; newer arcs are brighter. A head
+         runs along the newest arcs and the destinations pulse, because this
+         feed is observed traffic and arrives continuously. */
+      const cyberColor: maplibregl.ExpressionSpecification = ['match', ['get','type'],
+        'exploit', CYBER_TYPE_COLORS.exploit, 'malware', CYBER_TYPE_COLORS.malware, 'phishing', CYBER_TYPE_COLORS.phishing,
+        CYBER_OTHER_COLOR];
+      map.addLayer({ id: 'cyber-live-arc-glow', type: 'line', source: 'cyber-live-arcs', layout: { 'line-cap': 'round' }, paint: {
+        'line-color': cyberColor,
+        'line-width': ['interpolate',['linear'],['zoom'], 1, 2.5, 5, 5],
+        'line-opacity': ['*', 0.12, ['-', 1, ['get','age']]],
+        'line-blur': 2,
+      }});
+      map.addLayer({ id: 'cyber-live-arc', type: 'line', source: 'cyber-live-arcs', layout: { 'line-cap': 'round' }, paint: {
+        'line-color': cyberColor,
+        'line-width': ['interpolate',['linear'],['zoom'], 1, 0.7, 5, 1.4, 10, 2],
+        'line-opacity': ['+', 0.15, ['*', 0.7, ['-', 1, ['get','age']]]],
+      }});
+      // Thin arcs are hard to hit; this wide, all-but-invisible copy takes the click.
+      map.addLayer({ id: 'cyber-live-arc-hit', type: 'line', source: 'cyber-live-arcs', paint: {
+        'line-color': '#000000', 'line-width': 10, 'line-opacity': 0.01,
+      }});
+      map.addLayer({ id: 'cyber-live-dst-pulse', type: 'circle', source: 'cyber-live-dst', paint: {
+        'circle-radius': 10, 'circle-color': 'rgba(0,0,0,0)',
+        'circle-stroke-width': 1.2, 'circle-stroke-color': cyberColor, 'circle-stroke-opacity': 0.6,
+      }});
+      map.addLayer({ id: 'cyber-live-dst-dot', type: 'circle', source: 'cyber-live-dst', paint: {
+        'circle-radius': ['interpolate',['linear'],['zoom'], 1, 2, 5, 3.5],
+        'circle-color': cyberColor, 'circle-opacity': 0.9,
+      }});
+      map.addLayer({ id: 'cyber-live-head', type: 'circle', source: 'cyber-live-heads', paint: {
+        'circle-radius': ['interpolate',['linear'],['zoom'], 1, 2.2, 5, 3.5],
+        'circle-color': '#FFFFFF', 'circle-opacity': 0.95,
+        'circle-stroke-width': 2, 'circle-stroke-color': cyberColor, 'circle-stroke-opacity': 0.8, 'circle-blur': 0.2,
+      }});
+      /* DShield's most reported attacking IPs, sized by how many targets they hit. */
+      map.addLayer({ id: 'cyber-live-ip-dots', type: 'circle', source: 'cyber-live-ips', paint: {
+        'circle-radius': ['interpolate',['linear'],['get','attacks'], 0,3, 500,4.5, 2000,7, 5000,10, 10000,13],
+        'circle-color': CYBER_ATTACKER_COLOR, 'circle-opacity': 0.55,
+        'circle-stroke-width': 1.2, 'circle-stroke-color': CYBER_ATTACKER_COLOR, 'circle-stroke-opacity': 0.95,
+      }});
+      map.addLayer({ id: 'cyber-live-ip-label', type: 'symbol', source: 'cyber-live-ips', minzoom: 4, layout: {
+        'text-field': ['get','ip'], 'text-size': 9, 'text-font': ['JetBrains Mono Bold', 'Open Sans Bold'],
+        'text-offset': [0, 1.5], 'text-allow-overlap': false,
+      }, paint: { 'text-color': CYBER_ATTACKER_COLOR, 'text-halo-color': '#000', 'text-halo-width': 1.5, 'text-opacity': 0.9 }});
 
       map.addLayer({ id: 'gdelt-dots', type: 'circle', source: 'gdelt', paint: {
         'circle-radius': 4, 'circle-color': '#D32F2F', 'circle-opacity': 0.5, 'circle-stroke-width': 1, 'circle-stroke-color': '#D32F2F', 'circle-stroke-opacity': 0.25,
@@ -1158,7 +1223,7 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
     const CLICKABLE_LAYERS = new Set(['conflict-icons','cctv-dots','eq-circles','fires-heat',
       'gdelt-dots','weather-dots','infra-dots','maritime-dots','choke-dots','news-dots',
       'balloon-dots','rad-dots','ship-dots','sweep-device-dots','scan-targets-dots',
-      'sdk-sea','sdk-air','sdk-intel','malware-dots','cyber-heads','gdelt-events-dots',
+      'sdk-sea','sdk-air','sdk-intel','malware-dots','cyber-heads','cyber-live-arc-hit','cyber-live-ip-dots','gdelt-events-dots',
       'cf-outage-dots','cf-attack-dots','flight-dots','military-dots','jet-dots','private-dots','alert-pin-dots']);
 
     // Satellites are picked on the GPU: the pick pass runs the same vertex
@@ -1490,8 +1555,68 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
       </div>`);
     });
 
+    /* ── Live cyber attack arc (Check Point ThreatCloud) ── */
+    map.on('click', 'cyber-live-arc-hit', e => {
+      if (!e.features?.length) return;
+      // Several arcs can sit under the cursor; the newest is the one drawn on top.
+      const f = [...e.features].sort((a: any, b: any) => (b.properties?.id ?? 0) - (a.properties?.id ?? 0))[0];
+      const p = f.properties as any;
+      const tr = tRef.current, lg = langRef.current;
+      const c = cyberTypeColor(p.type);
+      const place = (code: string, state: string) =>
+        `${flagEmoji(code)} ${htmlEsc(countryName(code, lg))}${state && state !== 'null' ? ` <span style="color:#5C5A54;">· ${htmlEsc(state)}</span>` : ''}`;
+      const age = ageParts(Date.now() - Number(p.received_at || Date.now()));
+      popup([e.lngLat.lng, e.lngLat.lat], `<div style="${pStyle}border:1px solid ${c}55;min-width:250px;max-width:320px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid ${c}30;padding-bottom:6px;margin-bottom:8px;">
+          <div style="color:${c};font-size:11px;font-weight:700;letter-spacing:0.14em;">${tr('CYBER ATTACK')}</div>
+          <div style="font-size:8px;padding:2px 6px;border-radius:3px;font-weight:700;letter-spacing:0.1em;background:${c}20;color:${c};border:1px solid ${c}50;">${htmlEsc(tr(cyberTypeLabel(p.type)).toUpperCase())}</div>
+        </div>
+        <div style="color:#E8E6E0;font-size:11px;font-weight:bold;line-height:1.45;margin-bottom:10px;">${htmlEsc(p.name)}</div>
+        <div style="display:grid;grid-template-columns:auto 1fr;gap:4px 10px;font-size:10px;color:#9B978E;background:rgba(0,0,0,0.35);padding:8px;border-radius:4px;border:1px solid rgba(255,255,255,0.04);">
+          <span style="opacity:0.6;">${tr('ORIGIN')}</span><span style="color:#E8E6E0;">${place(p.src_country, p.src_state)}</span>
+          <span style="opacity:0.6;">${tr('TARGET')}</span><span style="color:#E8E6E0;">${place(p.dst_country, p.dst_state)}</span>
+          <span style="opacity:0.6;">${tr('COUNT')}</span><span style="color:${c};font-weight:700;">${htmlEsc(Number(p.count || 1).toLocaleString(lg === 'tr' ? 'tr-TR' : 'en-US'))}</span>
+          <span style="opacity:0.6;">${tr('RECEIVED')}</span><span style="color:#E8E6E0;">${age.n} ${tr(age.unit === 's' ? 'sec ago' : age.unit === 'm' ? 'min ago' : 'h ago')}</span>
+        </div>
+        <div style="margin-top:8px;font-size:8px;color:#5C5A54;line-height:1.5;">${tr('Positions are country or state centroids reported by the sensor network, not the hosts themselves.')}</div>
+        <div style="margin-top:6px;font-size:7px;color:#5C5A54;text-align:center;letter-spacing:0.1em;">${tr('SOURCE')}: <a href="https://threatmap.checkpoint.com/" target="_blank" rel="noopener noreferrer" style="color:${c};text-decoration:underline;">CHECK POINT THREATCLOUD ↗</a></div>
+      </div>`);
+    });
+
+    /* ── Top attacking IP (SANS ISC DShield, geolocated by ip-api.com) ── */
+    map.on('click', 'cyber-live-ip-dots', e => {
+      if (!e.features?.length) return;
+      const p = e.features[0].properties as any;
+      const coords = (e.features[0].geometry as any).coordinates;
+      const tr = tRef.current, lg = langRef.current;
+      const c = CYBER_ATTACKER_COLOR;
+      const nf = (n: any) => Number(n || 0).toLocaleString(lg === 'tr' ? 'tr-TR' : 'en-US');
+      const row = (label: string, value: string, color = '#E8E6E0', mono = false) =>
+        `<div><span style="color:#5C5A54;font-size:7px;letter-spacing:0.1em;">${label}</span><br/><span style="color:${color};${mono ? 'font-family:monospace;' : ''}">${value}</span></div>`;
+      const where = [p.city, p.country_code ? countryName(p.country_code, lg) : p.country].filter((x: any) => x && x !== 'null').join(', ');
+      popup(coords, `<div style="${pStyle}border:1px solid ${c}50;min-width:250px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid ${c}30;padding-bottom:6px;margin-bottom:8px;">
+          <div style="color:${c};font-size:11px;font-weight:700;letter-spacing:0.14em;">${tr('TOP ATTACKER IP')}</div>
+          <div style="font-size:8px;padding:2px 6px;border-radius:3px;font-weight:700;letter-spacing:0.1em;background:${c}20;color:${c};border:1px solid ${c}50;">#${htmlEsc(p.rank)}</div>
+        </div>
+        <div style="color:#00E5FF;font-size:13px;font-weight:bold;font-family:monospace;margin-bottom:4px;">${htmlEsc(p.ip)}</div>
+        <div style="color:#E8E6E0;font-size:10px;margin-bottom:10px;">${flagEmoji(p.country_code)} ${htmlEsc(where || tr('Not reported'))}</div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:9px;margin-bottom:8px;background:rgba(0,0,0,0.35);padding:8px;border-radius:4px;border:1px solid rgba(255,255,255,0.04);">
+          ${row(tr('TARGETS HIT'), nf(p.attacks), c)}
+          ${row(tr('REPORTS'), nf(p.reports), '#FFD600')}
+          ${row(tr('FIRST SEEN'), htmlEsc(p.first_seen || '—'))}
+          ${row(tr('LAST SEEN'), htmlEsc(p.last_seen || '—'))}
+          ${row('ISP', htmlEsc(p.isp || '—'))}
+          ${row('ASN', htmlEsc(p.as || '—'), '#E8E6E0', true)}
+        </div>
+        ${p.org && p.org !== p.isp ? `<div style="font-size:9px;color:#8A8880;margin-bottom:8px;">${htmlEsc(p.org)}</div>` : ''}
+        <div style="font-size:8px;color:#5C5A54;line-height:1.5;margin-bottom:6px;">${tr('Location is IP geolocation (ip-api.com), approximate.')}</div>
+        <div style="font-size:7px;color:#5C5A54;text-align:center;letter-spacing:0.1em;">${tr('SOURCE')}: <a href="https://isc.sans.edu/ipinfo/${encodeURIComponent(p.ip)}" target="_blank" rel="noopener noreferrer" style="color:${c};text-decoration:underline;">SANS ISC DSHIELD ↗</a></div>
+      </div>`);
+    });
+
     // ── Generic hover for clickables ──
-    ['conflict-icons','cctv-dots','eq-circles','fires-heat','gdelt-dots','weather-dots','infra-dots','maritime-dots','choke-dots','news-dots','balloon-dots','rad-dots','ship-dots','sweep-device-dots','scan-targets-dots','sdk-sea','sdk-sea-glow','sdk-sea-atmo','sdk-air','sdk-air-glow','sdk-air-atmo','sdk-intel','sdk-intel-glow','sdk-intel-atmo','malware-dots','cyber-heads','gdelt-events-dots','cf-outage-dots','cf-attack-dots','alert-pin-dots'].forEach(layer => {
+    ['conflict-icons','cctv-dots','eq-circles','fires-heat','gdelt-dots','weather-dots','infra-dots','maritime-dots','choke-dots','news-dots','balloon-dots','rad-dots','ship-dots','sweep-device-dots','scan-targets-dots','sdk-sea','sdk-sea-glow','sdk-sea-atmo','sdk-air','sdk-air-glow','sdk-air-atmo','sdk-intel','sdk-intel-glow','sdk-intel-atmo','malware-dots','cyber-heads','cyber-live-arc-hit','cyber-live-ip-dots','gdelt-events-dots','cf-outage-dots','cf-attack-dots','alert-pin-dots'].forEach(layer => {
       map.on('mouseenter', layer, () => { map.getCanvas().style.cursor = 'pointer'; });
       map.on('mouseleave', layer, () => { map.getCanvas().style.cursor = ''; });
     });
@@ -2194,6 +2319,83 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
 
 
 
+  /* ══ LIVE CYBER ATTACKS ══
+     Arcs and destinations are rebuilt when a poll lands; the heads and the
+     destination pulse are moved by one shared tick while the layer is on. */
+  const cyberLiveOn = !!activeLayers.cyber_live;
+  const cyberArcsRef = useRef<{ id: number; type: string; pts: [number, number][] }[]>([]);
+  useEffect(() => {
+    if (!mapReady) return;
+    const attacks: CyberLiveRow[] = cyberLiveOn && Array.isArray(data.cyber_live_attacks) ? data.cyber_live_attacks : [];
+    const now = Date.now();
+    const oldest = attacks.reduce((m, a) => Math.min(m, a.received_at ?? now), now);
+    const span = Math.max(60_000, now - oldest);
+    const arcs: GeoJSON.Feature[] = [];
+    const heads: { id: number; type: string; pts: [number, number][] }[] = [];
+    const dst = new Map<string, { type: 'Feature'; geometry: GeoJSON.Point; properties: { type: string; count: number } }>();
+    for (const a of attacks) {
+      const age = Math.min(1, Math.max(0, (now - (a.received_at ?? now)) / span));
+      const key = `${a.dst_lng.toFixed(2)},${a.dst_lat.toFixed(2)}`;
+      const d = dst.get(key);
+      if (d) d.properties.count += a.count;
+      else dst.set(key, { type: 'Feature', geometry: { type: 'Point', coordinates: [a.dst_lng, a.dst_lat] }, properties: { type: a.type, count: a.count } });
+      // An attack within one country centroid has no distance to draw — its destination still pulses.
+      if (arcKm(a.src_lng, a.src_lat, a.dst_lng, a.dst_lat) < 40) continue;
+      const pts = greatCircleArc(a.src_lng, a.src_lat, a.dst_lng, a.dst_lat);
+      arcs.push({
+        type: 'Feature',
+        geometry: { type: 'LineString', coordinates: pts },
+        properties: {
+          id: a.id, type: a.type, name: a.name, count: a.count, age,
+          src_country: a.src_country, src_state: a.src_state ?? '', dst_country: a.dst_country, dst_state: a.dst_state ?? '',
+          received_at: a.received_at,
+        },
+      });
+      if (heads.length < 60) heads.push({ id: a.id, type: a.type, pts });
+    }
+    // Oldest first, so the newest arcs draw on top.
+    setGeo('cyber-live-arcs', arcs.reverse());
+    setGeo('cyber-live-dst', [...dst.values()].slice(0, 120));
+    cyberArcsRef.current = heads;
+
+    const ips: CyberAttackerRow[] = cyberLiveOn && Array.isArray(data.cyber_live_attackers) ? data.cyber_live_attackers : [];
+    setGeo('cyber-live-ips', ips
+      .map((x, i) => ({ x, rank: i + 1 }))
+      .filter(({ x }) => typeof x.lat === 'number' && typeof x.lng === 'number')
+      .map(({ x, rank }) => ({
+        type: 'Feature',
+        geometry: { type: 'Point', coordinates: [x.lng, x.lat] },
+        properties: {
+          rank, ip: x.ip, attacks: x.attacks, reports: x.reports, first_seen: x.first_seen, last_seen: x.last_seen,
+          country: x.country, country_code: x.country_code, city: x.city, isp: x.isp, org: x.org, as: x.as,
+        },
+      })));
+  }, [mapReady, cyberLiveOn, data.cyber_live_attacks, data.cyber_live_attackers, setGeo]);
+
+  useEffect(() => {
+    if (!mapReady || !mapRef.current || !cyberLiveOn) return;
+    const map = mapRef.current;
+    const TRAVEL_MS = 2400;
+    const tick = () => {
+      const now = Date.now();
+      const heads = cyberArcsRef.current.map((h, i) => {
+        // Each head starts at its own offset so they do not move in lockstep.
+        const f = ((now / TRAVEL_MS) + (h.id * 0.137) + i * 0.05) % 1;
+        const idx = Math.min(h.pts.length - 1, Math.floor(f * h.pts.length));
+        return { type: 'Feature', geometry: { type: 'Point', coordinates: h.pts[idx] }, properties: { type: h.type } };
+      });
+      setGeo('cyber-live-heads', heads);
+      try {
+        const phase = (now % 1600) / 1600;
+        map.setPaintProperty('cyber-live-dst-pulse', 'circle-radius', 4 + phase * 14);
+        map.setPaintProperty('cyber-live-dst-pulse', 'circle-stroke-opacity', 0.7 * (1 - phase));
+      } catch { /* style not settled yet */ }
+    };
+    tick();
+    const timer = setInterval(tick, 100);
+    return () => { clearInterval(timer); setGeo('cyber-live-heads', []); };
+  }, [mapReady, cyberLiveOn, setGeo]);
+
   useEffect(() => {
     if (!mapReady) return;
     setGeo('cctv', activeLayers.cctv && data.cameras ? data.cameras.map((c: any) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [c.lng, c.lat] }, properties: { id: c.id, name: c.name, city: c.city, country: c.country, source: c.source, feed_url: c.feed_url, stream_url: c.stream_url, stream_type: c.stream_type, external_url: c.external_url } })) : []);
@@ -2426,6 +2628,7 @@ function OsirisMap({ data, activeLayers, onEntityClick, onMouseCoords, onRightCl
     setVis(['malware-glow','malware-dots','malware-label','malware-new-ring'], activeLayers.malware);
     setVis(['network-mesh-atmo', 'network-mesh-glow', 'network-mesh-core'], activeLayers.internet_outages || activeLayers.malware);
     setVis(['cyber-heads','cyber-labels'], (activeLayers as any).cyber_attacks);
+    setVis(['cyber-live-arc-glow','cyber-live-arc','cyber-live-arc-hit','cyber-live-dst-pulse','cyber-live-dst-dot','cyber-live-head','cyber-live-ip-dots','cyber-live-ip-label'], !!activeLayers.cyber_live);
     setVis(['day-night-fill'], activeLayers.day_night);
     setVis(['fl-commercial'], activeLayers.flights);
     setVis(['fl-private'], activeLayers.private);
