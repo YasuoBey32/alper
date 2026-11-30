@@ -80,48 +80,106 @@ export function toggleRadarMuted(): boolean {
   return muted;
 }
 
-/* ── Tekil ping: sweep yeni bir hedefin üstünden geçince ── */
-export function radarPing(military = false): void {
-  if (muted) return;
+/*
+ * Gerçek sonar "pingi": saf bir ton, hafif aşağı kayan perde, uzun kuyruk
+ * ve geri besleme gecikmesiyle "dııınk … ıınk … nk" yankısı. Denizaltı
+ * sonarı gibi, metalik bir tınıyla.
+ */
+function sonarPing(freq: number, level: number, decay: number): void {
   const e = ensureEngine();
   if (!e) return;
   const { ctx, master } = e;
   const t0 = ctx.currentTime;
+
   const osc = ctx.createOscillator();
+  const osc2 = ctx.createOscillator(); // metalik üst ton
   const gain = ctx.createGain();
-  osc.type = military ? 'square' : 'sine';
-  const freq = military ? 1320 : 880;
+  osc.type = 'sine';
+  osc2.type = 'sine';
   osc.frequency.setValueAtTime(freq, t0);
-  osc.frequency.exponentialRampToValueAtTime(freq * 0.6, t0 + 0.12);
+  osc.frequency.exponentialRampToValueAtTime(freq * 0.86, t0 + decay);
+  osc2.frequency.setValueAtTime(freq * 2.01, t0);
+  osc2.frequency.exponentialRampToValueAtTime(freq * 1.7, t0 + decay);
+  const g2 = ctx.createGain();
+  g2.gain.value = 0.25;
+
   gain.gain.setValueAtTime(0.0001, t0);
-  gain.gain.exponentialRampToValueAtTime(military ? 0.22 : 0.14, t0 + 0.008);
-  gain.gain.exponentialRampToValueAtTime(0.0001, t0 + (military ? 0.18 : 0.13));
-  osc.connect(gain).connect(master);
-  osc.start(t0);
-  osc.stop(t0 + 0.2);
+  gain.gain.exponentialRampToValueAtTime(level, t0 + 0.006);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t0 + decay);
+
+  // yankı: iki kademeli gecikme + geri besleme
+  const delay = ctx.createDelay(1.0);
+  delay.delayTime.value = 0.26;
+  const fb = ctx.createGain();
+  fb.gain.value = 0.42;
+  const echoTone = ctx.createBiquadFilter();
+  echoTone.type = 'lowpass';
+  echoTone.frequency.value = freq * 2.2;
+
+  osc.connect(gain);
+  osc2.connect(g2).connect(gain);
+  gain.connect(master);
+  gain.connect(delay);
+  delay.connect(echoTone).connect(fb);
+  fb.connect(delay);
+  delay.connect(master);
+
+  osc.start(t0); osc2.start(t0);
+  osc.stop(t0 + decay + 0.05); osc2.stop(t0 + decay + 0.05);
 }
 
-/* ── Askeri temas: sert "dın dın dın" üçlü alarm ── */
+/* ── Tekil ping: sweep yeni bir hedefin üstünden geçince ── */
+export function radarPing(military = false): void {
+  if (muted) return;
+  sonarPing(military ? 783.99 : 659.25, military ? 0.26 : 0.2, military ? 0.55 : 0.75);
+}
+
+/* ── Askeri temas: alçalan perdeli "lock-on" sonar alarmı ── */
 export function radarAlert(): void {
   if (muted) return;
   const e = ensureEngine();
   if (!e) return;
+  // iki hızlı sonar pingi + alçak bir uyarı vuruşu
+  sonarPing(880, 0.26, 0.4);
   const { ctx, master } = e;
-  const base = ctx.currentTime;
-  for (let i = 0; i < 3; i++) {
-    const t0 = base + i * 0.13;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = 'square';
-    osc.frequency.setValueAtTime(1480, t0);
-    osc.frequency.exponentialRampToValueAtTime(760, t0 + 0.09);
-    gain.gain.setValueAtTime(0.0001, t0);
-    gain.gain.exponentialRampToValueAtTime(0.2, t0 + 0.006);
-    gain.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.1);
-    osc.connect(gain).connect(master);
-    osc.start(t0);
-    osc.stop(t0 + 0.12);
-  }
+  const t1 = ctx.currentTime + 0.16;
+  sonarPingAt(587.33, 0.24, 0.5, t1);
+  // alarmı alttan dolduran kısa alçak darbe
+  const sub = ctx.createOscillator();
+  const sg = ctx.createGain();
+  sub.type = 'sine';
+  sub.frequency.setValueAtTime(120, ctx.currentTime);
+  sub.frequency.exponentialRampToValueAtTime(60, ctx.currentTime + 0.4);
+  sg.gain.setValueAtTime(0.0001, ctx.currentTime);
+  sg.gain.exponentialRampToValueAtTime(0.18, ctx.currentTime + 0.02);
+  sg.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.45);
+  sub.connect(sg).connect(master);
+  sub.start(); sub.stop(ctx.currentTime + 0.5);
+}
+
+function sonarPingAt(freq: number, level: number, decay: number, t0: number): void {
+  const e = ensureEngine();
+  if (!e) return;
+  const { ctx, master } = e;
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = 'sine';
+  osc.frequency.setValueAtTime(freq, t0);
+  osc.frequency.exponentialRampToValueAtTime(freq * 0.86, t0 + decay);
+  gain.gain.setValueAtTime(0.0001, t0);
+  gain.gain.exponentialRampToValueAtTime(level, t0 + 0.006);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t0 + decay);
+  const delay = ctx.createDelay(1.0);
+  delay.delayTime.value = 0.26;
+  const fb = ctx.createGain();
+  fb.gain.value = 0.4;
+  osc.connect(gain);
+  gain.connect(master);
+  gain.connect(delay);
+  delay.connect(fb).connect(delay);
+  delay.connect(master);
+  osc.start(t0);
+  osc.stop(t0 + decay + 0.05);
 }
 
 /* ── Hava radarı aç/kapa: kısa süpürme sesi ── */

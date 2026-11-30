@@ -98,7 +98,7 @@ export default function RadarScope({ flights, center, weatherRadar, onWeatherRad
     const ctx = cv.getContext('2d');
     if (!ctx) return;
     const dpr = window.devicePixelRatio || 1;
-    const S = 280;
+    const S = 360;
     cv.width = S * dpr; cv.height = S * dpr;
     ctx.scale(dpr, dpr);
     const c = S / 2, R = c - 8;
@@ -112,35 +112,75 @@ export default function RadarScope({ flights, center, weatherRadar, onWeatherRad
       sweepRef.current = (prev + dt * 90) % 360; // 4 s per revolution
       const sw = sweepRef.current;
 
-      ctx.fillStyle = 'rgba(0, 8, 4, 0.35)';
+      // phosphor persistence — faint trailing fade instead of a hard clear
+      ctx.fillStyle = 'rgba(0, 10, 5, 0.22)';
       ctx.fillRect(0, 0, S, S);
-      ctx.clearRect(0, 0, 0, 0);
 
-      // rings + crosshair
-      ctx.strokeStyle = 'rgba(0,255,156,0.22)';
+      // scope backdrop glow (dark green radial)
+      const bg = ctx.createRadialGradient(c, c, 0, c, c, R);
+      bg.addColorStop(0, 'rgba(0,40,22,0.55)');
+      bg.addColorStop(0.7, 'rgba(0,18,10,0.35)');
+      bg.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = bg;
+      ctx.beginPath(); ctx.arc(c, c, R, 0, Math.PI * 2); ctx.fill();
+
+      // outer bezel
+      ctx.strokeStyle = 'rgba(0,255,156,0.5)';
+      ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.arc(c, c, R, 0, Math.PI * 2); ctx.stroke();
+
+      // range rings, labelled by distance
+      ctx.strokeStyle = 'rgba(0,255,156,0.2)';
       ctx.lineWidth = 1;
-      for (let i = 1; i <= 4; i++) { ctx.beginPath(); ctx.arc(c, c, (R * i) / 4, 0, Math.PI * 2); ctx.stroke(); }
+      ctx.font = '9px "JetBrains Mono", monospace';
+      ctx.fillStyle = 'rgba(0,255,156,0.4)';
+      for (let i = 1; i <= 4; i++) {
+        const rr = (R * i) / 4;
+        ctx.beginPath(); ctx.arc(c, c, rr, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillText(`${Math.round((range * i) / 4)}`, c + 3, c - rr + 11);
+      }
       ctx.beginPath(); ctx.moveTo(c - R, c); ctx.lineTo(c + R, c); ctx.moveTo(c, c - R); ctx.lineTo(c, c + R); ctx.stroke();
-      ctx.strokeStyle = 'rgba(0,255,156,0.08)';
+
+      // bearing ticks + N/E/S/W around the rim
+      for (let a = 0; a < 360; a += 10) {
+        const r = a * Math.PI / 180;
+        const outer = a % 30 === 0 ? R : R - 5;
+        ctx.strokeStyle = a % 30 === 0 ? 'rgba(0,255,156,0.5)' : 'rgba(0,255,156,0.18)';
+        ctx.beginPath();
+        ctx.moveTo(c + Math.sin(r) * R, c - Math.cos(r) * R);
+        ctx.lineTo(c + Math.sin(r) * outer, c - Math.cos(r) * outer);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = 'rgba(0,255,156,0.06)';
       for (let a = 0; a < 360; a += 30) {
         const r = a * Math.PI / 180;
-        ctx.beginPath(); ctx.moveTo(c, c); ctx.lineTo(c + Math.sin(r) * R, c - Math.cos(r) * R); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(c, c); ctx.lineTo(c + Math.sin(r) * (R - 6), c - Math.cos(r) * (R - 6)); ctx.stroke();
       }
+      ctx.fillStyle = 'rgba(0,255,156,0.7)';
+      ctx.font = 'bold 11px "JetBrains Mono", monospace';
+      ctx.textAlign = 'center';
+      ctx.fillText('N', c, c - R + 14);
+      ctx.fillText('S', c, c + R - 6);
+      ctx.fillText('E', c + R - 9, c + 4);
+      ctx.fillText('W', c - R + 9, c + 4);
+      ctx.textAlign = 'left';
 
       // sweep wedge
       const sr = (sw - 90) * Math.PI / 180;
       const grad = ctx.createConicGradient ? ctx.createConicGradient(sr - 0.9, c, c) : null;
       if (grad) {
         grad.addColorStop(0, 'rgba(0,255,156,0)');
-        grad.addColorStop(0.14, 'rgba(0,255,156,0.28)');
+        grad.addColorStop(0.1, 'rgba(0,255,156,0.42)');
         grad.addColorStop(0.1433, 'rgba(0,255,156,0)');
         grad.addColorStop(1, 'rgba(0,255,156,0)');
         ctx.fillStyle = grad;
         ctx.beginPath(); ctx.moveTo(c, c); ctx.arc(c, c, R, sr - 0.9, sr); ctx.closePath(); ctx.fill();
       }
-      ctx.strokeStyle = 'rgba(0,255,156,0.9)';
-      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = 'rgba(120,255,200,1)';
+      ctx.lineWidth = 2;
+      ctx.shadowColor = 'rgba(0,255,156,0.9)'; ctx.shadowBlur = 6;
       ctx.beginPath(); ctx.moveTo(c, c); ctx.lineTo(c + Math.cos(sr) * R, c + Math.sin(sr) * R); ctx.stroke();
+      ctx.shadowBlur = 0;
 
       // contacts
       for (const k of contacts) {
@@ -165,19 +205,37 @@ export default function RadarScope({ flights, center, weatherRadar, onWeatherRad
         const rr = (k.d / range) * R;
         const br = (k.b - 90) * Math.PI / 180;
         const x = c + Math.cos(br) * rr, y = c + Math.sin(br) * rr;
+        const mil = k.kind === 'military';
         ctx.globalAlpha = alpha;
         ctx.fillStyle = KIND_COLOR[k.kind];
-        ctx.shadowColor = KIND_COLOR[k.kind]; ctx.shadowBlur = 8;
-        ctx.beginPath(); ctx.arc(x, y, k.kind === 'military' ? 3.2 : 2.4, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = KIND_COLOR[k.kind];
+        ctx.shadowColor = KIND_COLOR[k.kind]; ctx.shadowBlur = mil ? 12 : 7;
+        if (mil) {
+          // military: filled square + lock-on brackets while fresh
+          const s = 4;
+          ctx.fillRect(x - s / 2, y - s / 2, s, s);
+          if (alpha > 0.55) {
+            ctx.lineWidth = 1.2;
+            const b = 9;
+            ctx.beginPath();
+            ctx.moveTo(x - b, y - b + 3); ctx.lineTo(x - b, y - b); ctx.lineTo(x - b + 3, y - b);
+            ctx.moveTo(x + b - 3, y - b); ctx.lineTo(x + b, y - b); ctx.lineTo(x + b, y - b + 3);
+            ctx.moveTo(x + b, y + b - 3); ctx.lineTo(x + b, y + b); ctx.lineTo(x + b - 3, y + b);
+            ctx.moveTo(x - b + 3, y + b); ctx.lineTo(x - b, y + b); ctx.lineTo(x - b, y + b - 3);
+            ctx.stroke();
+          }
+        } else {
+          ctx.beginPath(); ctx.arc(x, y, 2.8, 0, Math.PI * 2); ctx.fill();
+        }
         ctx.shadowBlur = 0;
         if (k.f.heading != null) {
           const hr = (k.f.heading - 90) * Math.PI / 180;
-          ctx.strokeStyle = KIND_COLOR[k.kind];
-          ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(hr) * 7, y + Math.sin(hr) * 7); ctx.stroke();
+          ctx.lineWidth = 1.2;
+          ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(hr) * (mil ? 11 : 8), y + Math.sin(hr) * (mil ? 11 : 8)); ctx.stroke();
         }
-        if (k.d < range * 0.6 && alpha > 0.5) {
-          ctx.font = '8px JetBrains Mono, monospace';
-          ctx.fillText((k.f.callsign || '').trim().slice(0, 8), x + 4, y - 4);
+        if ((mil || k.d < range * 0.6) && alpha > 0.5) {
+          ctx.font = `${mil ? 'bold ' : ''}9px "JetBrains Mono", monospace`;
+          ctx.fillText((k.f.callsign || (mil ? 'ASKERİ' : '')).trim().slice(0, 8), x + 6, y - 5);
         }
         ctx.globalAlpha = 1;
       }
@@ -219,7 +277,7 @@ export default function RadarScope({ flights, center, weatherRadar, onWeatherRad
             initial={{ opacity: 0, scale: 0.92 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.92 }}
-            className="fixed z-[900] right-4 md:right-[84px] top-20 w-[312px] max-w-[calc(100vw-2rem)] pointer-events-auto font-mono bg-black/90 border border-[var(--gold-primary)]/40 shadow-[0_0_40px_rgba(var(--gold-rgb),0.18)] hacker-frame"
+            className="fixed z-[900] right-4 md:right-[84px] top-20 w-[420px] max-w-[calc(100vw-1.5rem)] pointer-events-auto font-mono bg-black/90 border border-[var(--gold-primary)]/40 shadow-[0_0_40px_rgba(var(--gold-rgb),0.18)] hacker-frame"
           >
             <div className="flex items-center justify-between px-3 py-2 border-b border-[var(--gold-primary)]/25 cursor-move">
               <div className="flex items-center gap-2 text-[10px] tracking-[0.3em] text-[var(--gold-primary)]">
@@ -241,7 +299,7 @@ export default function RadarScope({ flights, center, weatherRadar, onWeatherRad
             </div>
 
             <div className="px-4 pt-3 flex justify-center relative">
-              <canvas ref={canvasRef} style={{ width: 280, height: 280 }} className="rounded-full border border-[var(--gold-primary)]/30 bg-black" />
+              <canvas ref={canvasRef} style={{ width: 360, height: 360 }} className="rounded-full border border-[var(--gold-primary)]/30 bg-black" />
               <span className="absolute top-3 left-1/2 -translate-x-1/2 text-[8px] text-[var(--gold-primary)]/70">N</span>
               <span className="absolute bottom-0.5 right-5 text-[8px] text-[var(--gold-primary)]/60">{range} KM</span>
             </div>
