@@ -73,6 +73,33 @@ Sunucuyu değiştirmek için uygulamada geri tuşuna bas. APK indirme: [yusufalp
 - **`npm install` hatası:** Node.js sürümünün 20 veya üstü olduğundan emin ol (`node -v`).
 - **Telefondan bağlanamıyorum:** iki cihaz aynı ağda mı, bilgisayarın güvenlik duvarı 3000 portuna izin veriyor mu kontrol et.
 
+## 📱 Sadece telefonla (Termux)
+
+Bilgisayar olmadan ALPER'i telefonunda sunucu olarak çalıştırabilirsin (ilk kurulum 10–15 dk, ~3 GB).
+
+1. Termux'u **F-Droid**'den kur.
+2. Termux'ta:
+   ```bash
+   termux-change-repo
+   pkg update -y && pkg upgrade -y
+   pkg install -y python proot-distro
+   proot-distro install ubuntu
+   proot-distro login ubuntu
+   ```
+3. Ubuntu içinde:
+   ```bash
+   apt update && apt install -y git nodejs npm
+   node -v   # 20'den küçükse: npm install -g n && n 22 && hash -r
+   git clone https://github.com/YasuoBey32/alper.git
+   cd alper && npm install && npm run build && npm start
+   ```
+4. Chrome'da `localhost:3000` ya da ALPER APK'da `127.0.0.1`.
+5. Kısayol (Termux ekranında): 
+   ```bash
+   echo "alias alper='proot-distro login ubuntu -- bash -c \"cd ~/alper && npm start\"'" >> ~/.bashrc && source ~/.bashrc
+   ```
+   Sonra her seferinde sadece `alper` yaz.
+
 ## 👨‍💻 Geliştirici
 
 **Yusuf Alper** — Siber Güvenlik & Donanım Ar-Ge
