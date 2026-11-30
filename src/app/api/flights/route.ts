@@ -129,7 +129,24 @@ const ADSBFI_GAP_MS = 1100;
 
 // adsb.fi serves /mil but returns 400 for /ladd, /pia and /squawk/{code},
 // so the global type feeds collapse to the military one.
-async function fetchAdsbFiRegion(lat: number, lon: number): Promise<any[]> {
+// Every adsb.fi geographic call goes through one queue spaced ADSBFI_GAP_MS
+// apart. Parallel callers used to hit it several times a second, which it
+// answers with an empty ac[] (soft throttle) — so whenever adsb.lol was
+// unreachable the whole fallback silently came back empty.
+let adsbFiQueue: Promise<unknown> = Promise.resolve();
+const regDiag: Record<string, string> = {};
+
+function fetchAdsbFiRegion(lat: number, lon: number): Promise<any[]> {
+  const run = adsbFiQueue.then(async () => {
+    const ac = await fetchAdsbFiRegionNow(lat, lon);
+    await new Promise(res => setTimeout(res, ADSBFI_GAP_MS));
+    return ac;
+  });
+  adsbFiQueue = run.catch(() => {});
+  return run;
+}
+
+async function fetchAdsbFiRegionNow(lat: number, lon: number): Promise<any[]> {
   try {
     const res = await stealthFetch(`${ADSBFI_BASE}/lat/${lat}/lon/${lon}/dist/${ADSB_MAX_DIST}`, {
       signal: AbortSignal.timeout(8000),
@@ -139,10 +156,13 @@ async function fetchAdsbFiRegion(lat: number, lon: number): Promise<any[]> {
       // adsb.fi's geographic endpoint answers with `aircraft`, not `ac` (only
       // /mil uses `ac`). Reading only `ac` made every regional call look empty,
       // so whenever OpenSky was unavailable the map fell back to military only.
-      return data.ac || data.aircraft || [];
+      const ac = data.ac || data.aircraft || [];
+      regDiag.adsbfi = `${res.status} ${ac.length}`;
+      return ac;
     }
+    regDiag.adsbfi = `${res.status}`;
     await res.body?.cancel();
-  } catch {}
+  } catch (e: any) { regDiag.adsbfi = `error ${e?.cause?.code || e?.name || e?.message || e}`; }
   return [];
 }
 
@@ -157,10 +177,13 @@ async function fetchAdsbLolRegion(lat: number, lon: number): Promise<any[]> {
     });
     if (res.ok) {
       const data = await res.json();
-      return data.ac || data.aircraft || [];
+      const ac = data.ac || data.aircraft || [];
+      regDiag.adsblol = `${res.status} ${ac.length}`;
+      return ac;
     }
+    regDiag.adsblol = `${res.status}`;
     await res.body?.cancel();
-  } catch {}
+  } catch (e: any) { regDiag.adsblol = `error ${e?.cause?.code || e?.name || e?.message || e}`; }
   return [];
 }
 
@@ -277,17 +300,22 @@ async function runRegionalSweep(): Promise<void> {
   const out: any[] = [];
   const seen = new Set<string>();
   let i = 0;
+  // Nearest airspace first (Turkey / Aegean, then Europe) so the map the user
+  // is looking at fills before the far side of the world.
+  const ordered = [...REGIONS].sort((a, b) =>
+    Math.hypot(a.lat - 39, a.lon - 35) - Math.hypot(b.lat - 39, b.lon - 35));
   // adsb.lol tolerates parallel requests; adsb.fi is only asked for a region
   // adsb.lol returned nothing for, which keeps it under its ~1 req/s budget.
   const worker = async () => {
-    while (i < REGIONS.length) {
-      const r = REGIONS[i++];
+    while (i < ordered.length) {
+      const r = ordered[i++];
       let ac = await fetchAdsbLolRegion(r.lat, r.lon);
-      if (ac.length === 0) {
-        ac = await fetchAdsbFiRegion(r.lat, r.lon);
-        await new Promise(res => setTimeout(res, ADSBFI_GAP_MS));
-      }
+      if (ac.length === 0) ac = await fetchAdsbFiRegion(r.lat, r.lon);
       ingestAc(ac, out, seen);
+      if (out.length > regSnapshot.length || Date.now() - regSnapshotTime > 10 * 60 * 1000) {
+        regSnapshot = out.slice();
+        regSnapshotTime = Date.now();
+      }
     }
   };
   await Promise.all(Array.from({ length: REG_CONCURRENCY }, worker));
@@ -529,6 +557,7 @@ export async function GET() {
       providers: {
         adsbfi_mil:      milCount,
         adsbfi_regional: openSkyWorked ? 0 : allRaw.length - milCount,
+        regional_diag:   { ...regDiag },
         regional_age_s:  regSnapshotTime ? Math.round((Date.now() - regSnapshotTime) / 1000) : null,
         opensky:         osSnapshot.length,
         opensky_auth:    hasOpenSkyCreds(),
