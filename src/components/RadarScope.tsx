@@ -106,6 +106,31 @@ export default function RadarScope({ flights, center, weatherRadar, onWeatherRad
     const lit = new Map<string, number>();
     let raf = 0, last = performance.now();
 
+    // a small top-down aircraft glyph, nose up before rotation (0 rad = North)
+    const drawPlane = (g: CanvasRenderingContext2D, px: number, py: number, ang: number, s: number) => {
+      g.save();
+      g.translate(px, py);
+      g.rotate(ang);
+      g.beginPath();
+      g.moveTo(0, -s);                 // nose
+      g.lineTo(s * 0.18, -s * 0.2);
+      g.lineTo(s, s * 0.15);           // right wingtip
+      g.lineTo(s, s * 0.38);
+      g.lineTo(s * 0.18, s * 0.2);
+      g.lineTo(s * 0.32, s * 0.85);    // right tailplane
+      g.lineTo(s * 0.32, s);
+      g.lineTo(0, s * 0.7);            // tail
+      g.lineTo(-s * 0.32, s);
+      g.lineTo(-s * 0.32, s * 0.85);   // left tailplane
+      g.lineTo(-s * 0.18, s * 0.2);
+      g.lineTo(-s, s * 0.38);
+      g.lineTo(-s, s * 0.15);          // left wingtip
+      g.lineTo(-s * 0.18, -s * 0.2);
+      g.closePath();
+      g.fill();
+      g.restore();
+    };
+
     const draw = (now: number) => {
       const dt = (now - last) / 1000; last = now;
       const prev = sweepRef.current;
@@ -210,28 +235,19 @@ export default function RadarScope({ flights, center, weatherRadar, onWeatherRad
         ctx.fillStyle = KIND_COLOR[k.kind];
         ctx.strokeStyle = KIND_COLOR[k.kind];
         ctx.shadowColor = KIND_COLOR[k.kind]; ctx.shadowBlur = mil ? 12 : 7;
-        if (mil) {
-          // military: filled square + lock-on brackets while fresh
-          const s = 4;
-          ctx.fillRect(x - s / 2, y - s / 2, s, s);
-          if (alpha > 0.55) {
-            ctx.lineWidth = 1.2;
-            const b = 9;
-            ctx.beginPath();
-            ctx.moveTo(x - b, y - b + 3); ctx.lineTo(x - b, y - b); ctx.lineTo(x - b + 3, y - b);
-            ctx.moveTo(x + b - 3, y - b); ctx.lineTo(x + b, y - b); ctx.lineTo(x + b, y - b + 3);
-            ctx.moveTo(x + b, y + b - 3); ctx.lineTo(x + b, y + b); ctx.lineTo(x + b - 3, y + b);
-            ctx.moveTo(x - b + 3, y + b); ctx.lineTo(x - b, y + b); ctx.lineTo(x - b, y + b - 3);
-            ctx.stroke();
-          }
-        } else {
-          ctx.beginPath(); ctx.arc(x, y, 2.8, 0, Math.PI * 2); ctx.fill();
-        }
+        // each contact is drawn as a little aircraft, nose pointing to its heading
+        drawPlane(ctx, x, y, ((k.f.heading ?? k.b)) * Math.PI / 180, mil ? 6.5 : 5.5);
         ctx.shadowBlur = 0;
-        if (k.f.heading != null) {
-          const hr = (k.f.heading - 90) * Math.PI / 180;
+        if (mil && alpha > 0.55) {
+          // military: lock-on brackets around the aircraft
           ctx.lineWidth = 1.2;
-          ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + Math.cos(hr) * (mil ? 11 : 8), y + Math.sin(hr) * (mil ? 11 : 8)); ctx.stroke();
+          const b = 10;
+          ctx.beginPath();
+          ctx.moveTo(x - b, y - b + 3); ctx.lineTo(x - b, y - b); ctx.lineTo(x - b + 3, y - b);
+          ctx.moveTo(x + b - 3, y - b); ctx.lineTo(x + b, y - b); ctx.lineTo(x + b, y - b + 3);
+          ctx.moveTo(x + b, y + b - 3); ctx.lineTo(x + b, y + b); ctx.lineTo(x + b - 3, y + b);
+          ctx.moveTo(x - b + 3, y + b); ctx.lineTo(x - b, y + b); ctx.lineTo(x - b, y + b - 3);
+          ctx.stroke();
         }
         if ((mil || k.d < range * 0.6) && alpha > 0.5) {
           ctx.font = `${mil ? 'bold ' : ''}9px "JetBrains Mono", monospace`;
