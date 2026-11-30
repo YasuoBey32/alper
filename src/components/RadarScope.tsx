@@ -1,27 +1,39 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { motion, AnimatePresence } from 'framer-motion';
-import { Radar, X, CloudRain, Volume2, VolumeX } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { motion, AnimatePresence, useDragControls } from 'framer-motion';
+import { Radar, X, CloudRain, Volume2, VolumeX, Crosshair, Minus, Plus } from 'lucide-react';
 import {
   startRadarAmbient, stopRadarAmbient, radarPing, radarAlert, radarSweepFx,
   isRadarMuted, toggleRadarMuted, subscribeRadarMute,
 } from '@/lib/radarAudio';
 
 /*
- * ALPER RADAR — a PPI-style scope. Plots live aircraft (OpenSky / ADS-B feed
- * already loaded by the map) inside a selectable range around the map centre,
- * with a rotating sweep, range rings and a contact list. The weather-radar
- * toggle drives the RainViewer precipitation layer on the map.
+ * ALPER RADAR — hava savunma konsolu tarzı PPI (Plan Position Indicator).
+ *
+ * Haritanın zaten yüklediği canlı uçak verisini (OpenSky / ADS-B) harita
+ * merkezine göre seçili menzil içinde çizer. Çizim tek bir canvas üzerinde
+ * requestAnimationFrame ile yapılır:
+ *   • sabit katman (halka, kerteriz, kuzey işareti) ayrı bir offscreen
+ *     canvas'ta bir kez çizilir; menzil/boyut/fosfor değişince yenilenir,
+ *   • süpürme ve arkasındaki fosfor izi her karede konik gradyanla,
+ *   • hedefler süpürme üstünden geçince "boyanır" ve bir tur boyunca söner.
+ * Hedefler, menzil, seçim gibi değişen değerler ref'lerden okunur; böylece
+ * veri güncellendiğinde animasyon döngüsü yeniden kurulmaz (60 fps, yüzlerce
+ * hedef). Hava radarı düğmesi haritadaki RainViewer katmanını açar/kapatır.
  */
 
 interface Flight {
   callsign?: string;
   lat?: number;
   lng?: number;
-  alt?: number;
-  heading?: number;
+  alt?: number;            // metre
+  heading?: number;        // derece
   speed_knots?: number | null;
+  icao24?: string;
+  registration?: string;
+  model?: string;
+  squawk?: string;
 }
 
 interface Props {
@@ -33,13 +45,41 @@ interface Props {
   compact?: boolean;
 }
 
-const RANGES = [50, 100, 250, 500];
-const KIND_COLOR: Record<string, string> = {
-  commercial: '#00FF9C',
-  private: '#7DFFC8',
-  jets: '#FFD54F',
-  military: '#FF1744',
+type Kind = 'commercial' | 'private' | 'jets' | 'military';
+const KINDS: Kind[] = ['commercial', 'private', 'jets', 'military'];
+
+interface Contact {
+  id: string;
+  kind: Kind;
+  track: string;   // T1234 — kimliğe bağlı sabit iz numarası
+  d: number;       // NM
+  b: number;       // kerteriz, derece
+  fx: number;      // menzile göre normalize konum (-1..1), x doğu
+  fy: number;      // y güney (canvas yönü)
+  emergency: '' | '7500' | '7600' | '7700';
+  f: Flight;
+}
+
+const KM_PER_NM = 1.852;
+const RANGES_NM = [30, 60, 120, 240];
+const RPMS = [10, 15, 30];
+const MIL_RED = '#FF3B3B';
+const EMERG = '#FF2BD6';
+
+type PhosphorKey = 'green' | 'amber';
+const PHOSPHOR: Record<PhosphorKey, { rgb: string; fg: string; bg: string; kind: Record<Kind, string> }> = {
+  green: {
+    rgb: '60,255,158', fg: '#3CFF9E', bg: '#010a05',
+    kind: { commercial: '#3CFF9E', private: '#A8FFD6', jets: '#FFD54F', military: MIL_RED },
+  },
+  amber: {
+    rgb: '255,176,0', fg: '#FFB000', bg: '#0b0700',
+    kind: { commercial: '#FFB000', private: '#FFD98A', jets: '#FFF3CC', military: MIL_RED },
+  },
 };
+
+const KIND_LABEL: Record<Kind, string> = { commercial: 'SİVİL', private: 'ÖZEL', jets: 'JET', military: 'ASKERİ' };
+const KIND_SHORT: Record<Kind, string> = { commercial: 'SVL', private: 'ÖZL', jets: 'JET', military: 'ASK' };
 
 function distKm(a: { lat: number; lng: number }, b: { lat: number; lng: number }) {
   const R = 6371, toR = Math.PI / 180;
@@ -53,218 +93,476 @@ function bearing(a: { lat: number; lng: number }, b: { lat: number; lng: number 
   const x = Math.cos(a.lat * toR) * Math.sin(b.lat * toR) - Math.sin(a.lat * toR) * Math.cos(b.lat * toR) * Math.cos((b.lng - a.lng) * toR);
   return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
 }
+function trackNo(id: string) {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) { h ^= id.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return `T${String(((h >>> 0) % 9000) + 1000)}`;
+}
+const pad3 = (n: number) => String(Math.round(n) % 360).padStart(3, '0');
+function flightLevel(altM?: number) {
+  if (altM == null || !Number.isFinite(altM)) return '---';
+  const fl = Math.max(0, Math.round((altM * 3.28084) / 100));
+  return String(fl).padStart(3, '0');
+}
+function dms(v: number, pos: string, neg: string) {
+  const a = Math.abs(v);
+  const d = Math.floor(a), mf = (a - d) * 60, m = Math.floor(mf), s = Math.round((mf - m) * 60);
+  return `${d}°${String(m).padStart(2, '0')}'${String(s).padStart(2, '0')}"${v >= 0 ? pos : neg}`;
+}
+function utcNow() {
+  const n = new Date();
+  return `${String(n.getUTCHours()).padStart(2, '0')}:${String(n.getUTCMinutes()).padStart(2, '0')}:${String(n.getUTCSeconds()).padStart(2, '0')}Z`;
+}
+
+/* ── canvas sembolleri (NATO benzeri): daire sivil/dost, kare nötr, diamond düşman ── */
+function drawSymbol(g: CanvasRenderingContext2D, kind: Kind, x: number, y: number, s: number) {
+  g.beginPath();
+  if (kind === 'military') {
+    g.moveTo(x, y - s * 1.35); g.lineTo(x + s * 1.35, y); g.lineTo(x, y + s * 1.35); g.lineTo(x - s * 1.35, y); g.closePath();
+  } else if (kind === 'private') {
+    g.rect(x - s, y - s, s * 2, s * 2);
+  } else {
+    g.arc(x, y, s, 0, Math.PI * 2);
+  }
+  g.stroke();
+  // merkez nokta (boyanmış yankı)
+  g.fillRect(x - 1, y - 1, 2, 2);
+  if (kind === 'jets') { g.beginPath(); g.moveTo(x - s * 0.55, y - s * 0.55); g.lineTo(x + s * 0.55, y + s * 0.55); g.stroke(); }
+}
+
+function Row({ k, v, c, rgb, fg }: { k: string; v: ReactNode; c?: string; rgb: string; fg: string }) {
+  return (
+    <div className="flex items-baseline justify-between gap-2 leading-[1.55]">
+      <span style={{ color: `rgba(${rgb},0.5)` }}>{k}</span>
+      <span className="tabular-nums text-right" style={{ color: c ?? fg }}>{v}</span>
+    </div>
+  );
+}
+function Section({ title, children, rgb }: { title: string; children: ReactNode; rgb: string }) {
+  return (
+    <div className="border px-2 py-1.5" style={{ borderColor: `rgba(${rgb},0.22)`, background: `rgba(${rgb},0.03)` }}>
+      <div className="text-[8px] tracking-[0.3em] mb-1" style={{ color: `rgba(${rgb},0.55)` }}>{title}</div>
+      <div className="text-[9.5px]">{children}</div>
+    </div>
+  );
+}
 
 export default function RadarScope({ flights, center, weatherRadar, onWeatherRadar, onOpen, compact = false }: Props) {
   const [open, setOpen] = useState(false);
-  const [range, setRange] = useState(250);
+  const [range, setRange] = useState(120);
+  const [rpm, setRpm] = useState(15);
+  const [phosphor, setPhosphor] = useState<PhosphorKey>('green');
   const [muted, setMuted] = useState(true);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [showLabels, setShowLabels] = useState(true);
+  const [clock, setClock] = useState('--:--:--Z');
+  const dragControls = useDragControls();
+
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
   const sweepRef = useRef(0);
   const lastPingRef = useRef(0);
   const lastAlertRef = useRef(0);
+  // animasyon döngüsünün okuduğu canlı değerler
+  const contactsRef = useRef<Contact[]>([]);
+  const rangeRef = useRef(range);
+  const rpmRef = useRef(rpm);
+  const selectedRef = useRef<string | null>(null);
+  const labelsRef = useRef(true);
+  const trailsRef = useRef(new Map<string, [number, number][]>());
+  const hitRef = useRef<{ id: string; x: number; y: number }[]>([]);
 
-  // reflect the shared (persisted) mute state once mounted on the client
+  useEffect(() => { rangeRef.current = range; }, [range]);
+  useEffect(() => { rpmRef.current = rpm; }, [rpm]);
+  useEffect(() => { selectedRef.current = selectedId; }, [selectedId]);
+  useEffect(() => { labelsRef.current = showLabels; }, [showLabels]);
+
+  // paylaşılan (kalıcı) sessiz durumu
   useEffect(() => {
     setMuted(isRadarMuted());
     return subscribeRadarMute(setMuted);
   }, []);
 
-  // background hacker ambience while the scope is open
+  // konsol açıkken karanlık ambient + UTC saati
   useEffect(() => {
     if (!open) return;
     startRadarAmbient();
-    return () => stopRadarAmbient();
+    const tick = () => setClock(utcNow());
+    tick();
+    const iv = window.setInterval(tick, 1000);
+    return () => { stopRadarAmbient(); window.clearInterval(iv); };
   }, [open]);
 
   const origin = center ?? { lat: 39.0, lng: 35.0 };
 
   const contacts = useMemo(() => {
-    const out: { id: string; kind: string; d: number; b: number; f: Flight }[] = [];
-    for (const kind of ['commercial', 'private', 'jets', 'military'] as const) {
+    const out: Contact[] = [];
+    for (const kind of KINDS) {
       for (const f of flights[kind] || []) {
         if (f.lat == null || f.lng == null) continue;
-        const d = distKm(origin, { lat: f.lat, lng: f.lng });
+        const d = distKm(origin, { lat: f.lat, lng: f.lng }) / KM_PER_NM;
         if (d > range) continue;
-        out.push({ id: `${kind}-${f.callsign}-${f.lat}`, kind, d, b: bearing(origin, { lat: f.lat, lng: f.lng }), f });
+        const b = bearing(origin, { lat: f.lat, lng: f.lng });
+        const br = b * Math.PI / 180;
+        const key = (f.icao24 || '').trim() || (f.callsign || '').trim() || `${f.lat.toFixed(2)},${f.lng.toFixed(2)}`;
+        const id = `${kind}-${key}`;
+        const sq = (f.squawk || '').trim();
+        out.push({
+          id, kind, track: trackNo(id), d, b,
+          fx: Math.sin(br) * (d / range), fy: -Math.cos(br) * (d / range),
+          emergency: sq === '7500' || sq === '7600' || sq === '7700' ? sq : '',
+          f,
+        });
       }
     }
     return out.sort((a, b) => a.d - b.d);
   }, [flights, origin.lat, origin.lng, range]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // yeni veri geldiğinde: döngüye ver + iz geçmişini (geçmiş konumlar) güncelle
+  useEffect(() => {
+    contactsRef.current = contacts;
+    const trails = trailsRef.current;
+    const alive = new Set<string>();
+    for (const k of contacts) {
+      alive.add(k.id);
+      const lat = k.f.lat as number, lng = k.f.lng as number;
+      const tr = trails.get(k.id) || [];
+      const lastPt = tr[tr.length - 1];
+      if (!lastPt || lastPt[0] !== lat || lastPt[1] !== lng) {
+        tr.push([lat, lng]);
+        if (tr.length > 6) tr.shift();
+        trails.set(k.id, tr);
+      }
+    }
+    for (const id of trails.keys()) if (!alive.has(id)) trails.delete(id);
+  }, [contacts]);
+
+  /* ── ana çizim döngüsü ── */
   useEffect(() => {
     if (!open) return;
     const cv = canvasRef.current;
-    if (!cv) return;
+    const wrap = wrapRef.current;
+    if (!cv || !wrap) return;
     const ctx = cv.getContext('2d');
     if (!ctx) return;
-    const dpr = window.devicePixelRatio || 1;
-    const S = 360;
-    cv.width = S * dpr; cv.height = S * dpr;
-    ctx.scale(dpr, dpr);
-    const c = S / 2, R = c - 8;
-    // when each contact was last "painted" by the sweep
+    const pal = PHOSPHOR[phosphor];
+    const P = (a: number) => `rgba(${pal.rgb},${a})`;
+    const MONO = '"JetBrains Mono", ui-monospace, monospace';
+
+    let S = 0, dpr = 1, c = 0, R = 0;
+    let staticRange = -1;
+    const stat = document.createElement('canvas');
+    const sctx = stat.getContext('2d');
+    if (!sctx) return;
+
+    const buildStatic = () => {
+      staticRange = rangeRef.current;
+      stat.width = Math.round(S * dpr); stat.height = Math.round(S * dpr);
+      const g = sctx;
+      g.setTransform(dpr, 0, 0, dpr, 0, 0);
+      g.clearRect(0, 0, S, S);
+      // ekran tabanı
+      const bg = g.createRadialGradient(c, c, 0, c, c, R);
+      bg.addColorStop(0, `rgba(${pal.rgb},0.10)`);
+      bg.addColorStop(0.65, `rgba(${pal.rgb},0.045)`);
+      bg.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = pal.bg;
+      g.beginPath(); g.arc(c, c, R, 0, Math.PI * 2); g.fill();
+      g.fillStyle = bg;
+      g.beginPath(); g.arc(c, c, R, 0, Math.PI * 2); g.fill();
+
+      // ince ızgara (5 NM'lik his veren hafif kafes)
+      g.save();
+      g.beginPath(); g.arc(c, c, R, 0, Math.PI * 2); g.clip();
+      g.strokeStyle = P(0.035); g.lineWidth = 1;
+      const step = R / 8;
+      for (let v = c % step; v < S; v += step) {
+        g.beginPath(); g.moveTo(v, 0); g.lineTo(v, S); g.moveTo(0, v); g.lineTo(S, v); g.stroke();
+      }
+      g.restore();
+
+      // menzil halkaları, NM etiketli
+      const rng = rangeRef.current;
+      g.font = `10px ${MONO}`;
+      g.textAlign = 'left';
+      for (let i = 1; i <= 4; i++) {
+        const rr = (R * i) / 4;
+        g.strokeStyle = i === 4 ? P(0.55) : P(0.22);
+        g.lineWidth = i === 4 ? 1.5 : 1;
+        if (i < 4) g.setLineDash([2, 4]);
+        g.beginPath(); g.arc(c, c, rr, 0, Math.PI * 2); g.stroke();
+        g.setLineDash([]);
+        if (i < 4) {
+          const a = (60 - 90) * Math.PI / 180; // etiketler 060° doğrultusunda
+          const tx = c + Math.cos(a) * rr + 3, ty = c + Math.sin(a) * rr - 3;
+          g.fillStyle = 'rgba(0,0,0,0.75)';
+          const label = `${Math.round((rng * i) / 4)}`;
+          const w = g.measureText(label).width;
+          g.fillRect(tx - 2, ty - 9, w + 4, 12);
+          g.fillStyle = P(0.6);
+          g.fillText(label, tx, ty);
+        }
+      }
+      // ara kerteriz hatları (30°)
+      g.strokeStyle = P(0.07); g.lineWidth = 1;
+      for (let a = 0; a < 360; a += 30) {
+        const r = a * Math.PI / 180;
+        g.beginPath();
+        g.moveTo(c + Math.sin(r) * R * 0.06, c - Math.cos(r) * R * 0.06);
+        g.lineTo(c + Math.sin(r) * (R - 22), c - Math.cos(r) * (R - 22));
+        g.stroke();
+      }
+      // kerteriz çentikleri: 5° küçük, 10° orta, 30° büyük + etiket
+      for (let a = 0; a < 360; a += 5) {
+        const r = a * Math.PI / 180;
+        const big = a % 30 === 0, mid = a % 10 === 0;
+        const inner = big ? R - 10 : mid ? R - 6 : R - 3;
+        g.strokeStyle = big ? P(0.8) : mid ? P(0.45) : P(0.22);
+        g.lineWidth = big ? 1.5 : 1;
+        g.beginPath();
+        g.moveTo(c + Math.sin(r) * R, c - Math.cos(r) * R);
+        g.lineTo(c + Math.sin(r) * inner, c - Math.cos(r) * inner);
+        g.stroke();
+      }
+      g.font = `bold 10px ${MONO}`;
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillStyle = P(0.75);
+      for (let a = 30; a < 360; a += 30) {
+        const r = a * Math.PI / 180;
+        g.fillText(pad3(a), c + Math.sin(r) * (R - 20), c - Math.cos(r) * (R - 20));
+      }
+      // gerçek kuzey işareti
+      g.fillStyle = pal.fg;
+      g.beginPath(); g.moveTo(c, c - R + 12); g.lineTo(c - 5, c - R + 22); g.lineTo(c + 5, c - R + 22); g.closePath(); g.fill();
+      g.font = `bold 9px ${MONO}`;
+      g.fillText('K', c, c - R + 30);
+      g.textBaseline = 'alphabetic'; g.textAlign = 'left';
+
+    };
+
+    const resize = () => {
+      const w = Math.max(200, Math.floor(wrap.clientWidth));
+      dpr = Math.min(2.5, window.devicePixelRatio || 1);
+      S = w; c = S / 2; R = c - 4;
+      cv.width = Math.round(S * dpr); cv.height = Math.round(S * dpr);
+      cv.style.width = `${S}px`; cv.style.height = `${S}px`;
+      buildStatic();
+    };
+    resize();
+    const ro = new ResizeObserver(resize);
+    ro.observe(wrap);
+
     const lit = new Map<string, number>();
     let raf = 0, last = performance.now();
 
-    // a small top-down aircraft glyph, nose up before rotation (0 rad = North)
-    const drawPlane = (g: CanvasRenderingContext2D, px: number, py: number, ang: number, s: number) => {
-      g.save();
-      g.translate(px, py);
-      g.rotate(ang);
-      g.beginPath();
-      g.moveTo(0, -s);                 // nose
-      g.lineTo(s * 0.18, -s * 0.2);
-      g.lineTo(s, s * 0.15);           // right wingtip
-      g.lineTo(s, s * 0.38);
-      g.lineTo(s * 0.18, s * 0.2);
-      g.lineTo(s * 0.32, s * 0.85);    // right tailplane
-      g.lineTo(s * 0.32, s);
-      g.lineTo(0, s * 0.7);            // tail
-      g.lineTo(-s * 0.32, s);
-      g.lineTo(-s * 0.32, s * 0.85);   // left tailplane
-      g.lineTo(-s * 0.18, s * 0.2);
-      g.lineTo(-s, s * 0.38);
-      g.lineTo(-s, s * 0.15);          // left wingtip
-      g.lineTo(-s * 0.18, -s * 0.2);
-      g.closePath();
-      g.fill();
-      g.restore();
-    };
-
     const draw = (now: number) => {
-      const dt = (now - last) / 1000; last = now;
+      const dt = Math.min(0.1, (now - last) / 1000); last = now;
+      const revMs = 60000 / rpmRef.current;
       const prev = sweepRef.current;
-      sweepRef.current = (prev + dt * 90) % 360; // 4 s per revolution
+      sweepRef.current = (prev + dt * rpmRef.current * 6) % 360;
       const sw = sweepRef.current;
+      const rng = rangeRef.current;
+      if (rng !== staticRange) buildStatic();
 
-      // phosphor persistence — faint trailing fade instead of a hard clear
-      ctx.fillStyle = 'rgba(0, 10, 5, 0.22)';
-      ctx.fillRect(0, 0, S, S);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      ctx.clearRect(0, 0, S, S);
+      ctx.drawImage(stat, 0, 0, S, S);
 
-      // scope backdrop glow (dark green radial)
-      const bg = ctx.createRadialGradient(c, c, 0, c, c, R);
-      bg.addColorStop(0, 'rgba(0,40,22,0.55)');
-      bg.addColorStop(0.7, 'rgba(0,18,10,0.35)');
-      bg.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = bg;
-      ctx.beginPath(); ctx.arc(c, c, R, 0, Math.PI * 2); ctx.fill();
+      ctx.save();
+      ctx.beginPath(); ctx.arc(c, c, R - 1, 0, Math.PI * 2); ctx.clip();
 
-      // outer bezel
-      ctx.strokeStyle = 'rgba(0,255,156,0.5)';
-      ctx.lineWidth = 2;
-      ctx.beginPath(); ctx.arc(c, c, R, 0, Math.PI * 2); ctx.stroke();
-
-      // range rings, labelled by distance
-      ctx.strokeStyle = 'rgba(0,255,156,0.2)';
-      ctx.lineWidth = 1;
-      ctx.font = '9px "JetBrains Mono", monospace';
-      ctx.fillStyle = 'rgba(0,255,156,0.4)';
-      for (let i = 1; i <= 4; i++) {
-        const rr = (R * i) / 4;
-        ctx.beginPath(); ctx.arc(c, c, rr, 0, Math.PI * 2); ctx.stroke();
-        ctx.fillText(`${Math.round((range * i) / 4)}`, c + 3, c - rr + 11);
-      }
-      ctx.beginPath(); ctx.moveTo(c - R, c); ctx.lineTo(c + R, c); ctx.moveTo(c, c - R); ctx.lineTo(c, c + R); ctx.stroke();
-
-      // bearing ticks + N/E/S/W around the rim
-      for (let a = 0; a < 360; a += 10) {
-        const r = a * Math.PI / 180;
-        const outer = a % 30 === 0 ? R : R - 5;
-        ctx.strokeStyle = a % 30 === 0 ? 'rgba(0,255,156,0.5)' : 'rgba(0,255,156,0.18)';
-        ctx.beginPath();
-        ctx.moveTo(c + Math.sin(r) * R, c - Math.cos(r) * R);
-        ctx.lineTo(c + Math.sin(r) * outer, c - Math.cos(r) * outer);
-        ctx.stroke();
-      }
-      ctx.strokeStyle = 'rgba(0,255,156,0.06)';
-      for (let a = 0; a < 360; a += 30) {
-        const r = a * Math.PI / 180;
-        ctx.beginPath(); ctx.moveTo(c, c); ctx.lineTo(c + Math.sin(r) * (R - 6), c - Math.cos(r) * (R - 6)); ctx.stroke();
-      }
-      ctx.fillStyle = 'rgba(0,255,156,0.7)';
-      ctx.font = 'bold 11px "JetBrains Mono", monospace';
-      ctx.textAlign = 'center';
-      ctx.fillText('N', c, c - R + 14);
-      ctx.fillText('S', c, c + R - 6);
-      ctx.fillText('E', c + R - 9, c + 4);
-      ctx.fillText('W', c - R + 9, c + 4);
-      ctx.textAlign = 'left';
-
-      // sweep wedge
+      // süpürmenin arkasındaki fosfor izi (≈ 75°)
       const sr = (sw - 90) * Math.PI / 180;
-      const grad = ctx.createConicGradient ? ctx.createConicGradient(sr - 0.9, c, c) : null;
-      if (grad) {
-        grad.addColorStop(0, 'rgba(0,255,156,0)');
-        grad.addColorStop(0.1, 'rgba(0,255,156,0.42)');
-        grad.addColorStop(0.1433, 'rgba(0,255,156,0)');
-        grad.addColorStop(1, 'rgba(0,255,156,0)');
+      const span = 1.3;
+      if (ctx.createConicGradient) {
+        const grad = ctx.createConicGradient(sr - span, c, c);
+        const e = span / (Math.PI * 2);
+        grad.addColorStop(0, P(0));
+        grad.addColorStop(e * 0.55, P(0.05));
+        grad.addColorStop(e * 0.9, P(0.16));
+        grad.addColorStop(e, P(0.32));
+        grad.addColorStop(Math.min(1, e + 0.0005), P(0));
+        grad.addColorStop(1, P(0));
         ctx.fillStyle = grad;
-        ctx.beginPath(); ctx.moveTo(c, c); ctx.arc(c, c, R, sr - 0.9, sr); ctx.closePath(); ctx.fill();
+        ctx.beginPath(); ctx.moveTo(c, c); ctx.arc(c, c, R, sr - span, sr); ctx.closePath(); ctx.fill();
       }
-      ctx.strokeStyle = 'rgba(120,255,200,1)';
-      ctx.lineWidth = 2;
-      ctx.shadowColor = 'rgba(0,255,156,0.9)'; ctx.shadowBlur = 6;
-      ctx.beginPath(); ctx.moveTo(c, c); ctx.lineTo(c + Math.cos(sr) * R, c + Math.sin(sr) * R); ctx.stroke();
-      ctx.shadowBlur = 0;
 
-      // contacts
-      for (const k of contacts) {
+      // hedefler
+      const list = contactsRef.current;
+      const sel = selectedRef.current;
+      const labels = labelsRef.current;
+      const hits: { id: string; x: number; y: number }[] = [];
+      const blink = Math.floor(now / 400) % 2 === 0;
+      let labelled = 0;
+      const vecMin = rng / 60; // vektör = bu kadar dakikalık yol
+      const boxes: number[] = []; // çizilen veri bloklarının kutuları (çakışma önleme)
+      ctx.lineCap = 'round';
+
+      for (const k of list) {
         const crossed = prev <= sw ? k.b > prev && k.b <= sw : k.b > prev || k.b <= sw;
         if (crossed) {
           const prevT = lit.get(k.id);
-          const fresh = prevT == null || (now - prevT) > 3500;
+          const fresh = prevT == null || (now - prevT) > revMs * 0.9;
           lit.set(k.id, now);
-          // sweep "paints" a target → it beeps; a military contact alarms harder
           if (fresh && !isRadarMuted()) {
-            if (k.kind === 'military') {
+            if (k.kind === 'military' || k.emergency) {
               if (now - lastAlertRef.current > 1200) { radarAlert(); lastAlertRef.current = now; }
-            } else if (now - lastPingRef.current > 140) {
+            } else if (now - lastPingRef.current > 160) {
               radarPing(false); lastPingRef.current = now;
             }
           }
         }
         const t = lit.get(k.id);
-        if (t == null) continue;
-        const age = (now - t) / 4000;
-        const alpha = Math.max(0.12, 1 - age);
-        const rr = (k.d / range) * R;
-        const br = (k.b - 90) * Math.PI / 180;
-        const x = c + Math.cos(br) * rr, y = c + Math.sin(br) * rr;
-        const mil = k.kind === 'military';
+        const isSel = k.id === sel;
+        if (t == null && !isSel) continue;
+        const age = t == null ? 1 : (now - t) / revMs;
+        const alpha = isSel ? Math.max(0.75, 1 - age) : Math.max(0.16, 1 - age * 0.85);
+        const x = c + k.fx * R, y = c + k.fy * R;
+        hits.push({ id: k.id, x, y });
+        const col = k.emergency ? EMERG : pal.kind[k.kind];
+
+        // geçmiş konum izi (soluk noktalar)
+        const tr = trailsRef.current.get(k.id);
+        if (tr && tr.length > 1) {
+          ctx.fillStyle = col;
+          for (let i = 0; i < tr.length - 1; i++) {
+            const [la, ln] = tr[i];
+            const dd = distKm(origin, { lat: la, lng: ln }) / KM_PER_NM;
+            if (dd > rng) continue;
+            const bb = bearing(origin, { lat: la, lng: ln }) * Math.PI / 180;
+            ctx.globalAlpha = alpha * (0.15 + 0.35 * (i / tr.length));
+            ctx.fillRect(c + Math.sin(bb) * (dd / rng) * R - 1, c - Math.cos(bb) * (dd / rng) * R - 1, 2, 2);
+          }
+        }
+
         ctx.globalAlpha = alpha;
-        ctx.fillStyle = KIND_COLOR[k.kind];
-        ctx.strokeStyle = KIND_COLOR[k.kind];
-        ctx.shadowColor = KIND_COLOR[k.kind]; ctx.shadowBlur = mil ? 12 : 7;
-        // each contact is drawn as a little aircraft, nose pointing to its heading
-        drawPlane(ctx, x, y, ((k.f.heading ?? k.b)) * Math.PI / 180, mil ? 6.5 : 5.5);
-        ctx.shadowBlur = 0;
-        if (mil && alpha > 0.55) {
-          // military: lock-on brackets around the aircraft
-          ctx.lineWidth = 1.2;
-          const b = 10;
+        ctx.strokeStyle = col; ctx.fillStyle = col;
+        // boyanma anı: kısa parlama halkası
+        if (age < 0.06) {
+          ctx.globalAlpha = (0.06 - age) / 0.06 * 0.6;
+          ctx.beginPath(); ctx.arc(x, y, 9 + age * 120, 0, Math.PI * 2); ctx.lineWidth = 1; ctx.stroke();
+          ctx.globalAlpha = alpha;
+        }
+        ctx.lineWidth = 1.4;
+        drawSymbol(ctx, k.kind, x, y, k.kind === 'military' ? 4.6 : 4);
+
+        // hız vektörü
+        const spd = k.f.speed_knots;
+        if (spd && spd > 30 && k.f.heading != null) {
+          const len = ((spd * vecMin) / 60 / rng) * R;
+          const hr = k.f.heading * Math.PI / 180;
+          ctx.lineWidth = 1;
           ctx.beginPath();
-          ctx.moveTo(x - b, y - b + 3); ctx.lineTo(x - b, y - b); ctx.lineTo(x - b + 3, y - b);
-          ctx.moveTo(x + b - 3, y - b); ctx.lineTo(x + b, y - b); ctx.lineTo(x + b, y - b + 3);
-          ctx.moveTo(x + b, y + b - 3); ctx.lineTo(x + b, y + b); ctx.lineTo(x + b - 3, y + b);
-          ctx.moveTo(x - b + 3, y + b); ctx.lineTo(x - b, y + b); ctx.lineTo(x - b, y + b - 3);
+          ctx.moveTo(x + Math.sin(hr) * 5, y - Math.cos(hr) * 5);
+          ctx.lineTo(x + Math.sin(hr) * (5 + len), y - Math.cos(hr) * (5 + len));
           ctx.stroke();
         }
-        if ((mil || k.d < range * 0.6) && alpha > 0.5) {
-          ctx.font = `${mil ? 'bold ' : ''}9px "JetBrains Mono", monospace`;
-          ctx.fillText((k.f.callsign || (mil ? 'ASKERİ' : '')).trim().slice(0, 8), x + 6, y - 5);
-        }
-        ctx.globalAlpha = 1;
-      }
 
-      // centre
-      ctx.fillStyle = '#FF1744';
-      ctx.beginPath(); ctx.arc(c, c, 2.5, 0, Math.PI * 2); ctx.fill();
+        // veri bloğu + leader hattı
+        const priority = isSel || k.kind === 'military' || !!k.emergency;
+        const wantLabel = priority || (labels && labelled < 18 && alpha > 0.3);
+        if (wantLabel && alpha > 0.28) {
+          // önce sağ-üst, sonra sol-üst, sağ-alt, sol-alt dene; boş yer yoksa (öncelikli değilse) atla
+          const BW = 58, BH = 22;
+          let placed: [number, number, boolean, boolean] | null = null;
+          const prefLeft = x > c + R * 0.45;
+          for (const [lf, dn] of [[prefLeft, false], [!prefLeft, false], [prefLeft, true], [!prefLeft, true]] as [boolean, boolean][]) {
+            const lx = lf ? x - 20 : x + 20, ly = dn ? y + 22 : y - 18;
+            const bx = lf ? lx - BW : lx, by = ly - 10;
+            let hit = false;
+            for (let i = 0; i < boxes.length; i += 4) {
+              if (bx < boxes[i] + boxes[i + 2] && bx + BW > boxes[i] && by < boxes[i + 1] + boxes[i + 3] && by + BH > boxes[i + 1]) { hit = true; break; }
+            }
+            if (!hit) { placed = [lx, ly, lf, dn]; boxes.push(bx, by, BW, BH); break; }
+          }
+          if (!placed && priority) {
+            const lf = prefLeft; placed = [lf ? x - 20 : x + 20, y - 18, lf, false];
+          }
+          if (placed) {
+            const [lx, ly, left, down] = placed;
+            if (!priority) labelled++;
+            ctx.lineWidth = 0.8;
+            ctx.globalAlpha = alpha * 0.7;
+            ctx.beginPath(); ctx.moveTo(x + (left ? -6 : 6), y + (down ? 6 : -6)); ctx.lineTo(lx, down ? ly - 10 : ly + 4); ctx.stroke();
+            ctx.globalAlpha = alpha;
+            ctx.textAlign = left ? 'right' : 'left';
+            const cs = (k.f.callsign || '').trim().slice(0, 8) || (k.kind === 'military' ? 'ASKERİ' : k.track);
+            ctx.font = `${k.kind === 'military' || isSel ? 'bold ' : ''}10px ${MONO}`;
+            ctx.fillText(k.emergency && blink ? `${cs} ${k.emergency}` : cs, lx, ly);
+            ctx.font = `9px ${MONO}`;
+            ctx.globalAlpha = alpha * 0.8;
+            ctx.fillText(`${flightLevel(k.f.alt)} ${spd ? String(Math.round(spd)).padStart(3, '0') : '---'}`, lx, ly + 10);
+            ctx.textAlign = 'left';
+          }
+        }
+
+        // seçili hedef: kilit kutusu
+        if (isSel) {
+          ctx.globalAlpha = 1;
+          ctx.strokeStyle = col;
+          ctx.lineWidth = 1.4;
+          const pulse = 13 + Math.sin(now / 180) * 1.5;
+          const q = 5;
+          ctx.beginPath();
+          ctx.moveTo(x - pulse, y - pulse + q); ctx.lineTo(x - pulse, y - pulse); ctx.lineTo(x - pulse + q, y - pulse);
+          ctx.moveTo(x + pulse - q, y - pulse); ctx.lineTo(x + pulse, y - pulse); ctx.lineTo(x + pulse, y - pulse + q);
+          ctx.moveTo(x + pulse, y + pulse - q); ctx.lineTo(x + pulse, y + pulse); ctx.lineTo(x + pulse - q, y + pulse);
+          ctx.moveTo(x - pulse + q, y + pulse); ctx.lineTo(x - pulse, y + pulse); ctx.lineTo(x - pulse, y + pulse - q);
+          ctx.stroke();
+          // merkezden kerteriz hattı
+          ctx.globalAlpha = 0.35;
+          ctx.setLineDash([3, 5]);
+          ctx.lineWidth = 1;
+          ctx.beginPath(); ctx.moveTo(c, c); ctx.lineTo(x, y); ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.globalAlpha = 1;
+        }
+      }
+      ctx.globalAlpha = 1;
+      hitRef.current = hits;
+
+      // süpürme hattı
+      ctx.strokeStyle = P(0.95);
+      ctx.lineWidth = 1.6;
+      ctx.shadowColor = P(0.9); ctx.shadowBlur = 8;
+      ctx.beginPath(); ctx.moveTo(c, c); ctx.lineTo(c + Math.cos(sr) * R, c + Math.sin(sr) * R); ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.restore();
+
+      // merkez: kendi konum işareti
+      ctx.strokeStyle = pal.fg; ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(c - 7, c); ctx.lineTo(c - 2.5, c); ctx.moveTo(c + 2.5, c); ctx.lineTo(c + 7, c);
+      ctx.moveTo(c, c - 7); ctx.lineTo(c, c - 2.5); ctx.moveTo(c, c + 2.5); ctx.lineTo(c, c + 7);
+      ctx.stroke();
+      ctx.fillStyle = pal.fg;
+      ctx.fillRect(c - 1, c - 1, 2, 2);
+
       raf = requestAnimationFrame(draw);
     };
-    ctx.fillStyle = '#000'; ctx.fillRect(0, 0, S, S);
     raf = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(raf);
-  }, [open, contacts, range]);
+    return () => { cancelAnimationFrame(raf); ro.disconnect(); };
+    // origin, haritanın kaydırılmasıyla değişince iz geçmişi doğru çizilsin
+  }, [open, phosphor, origin.lat, origin.lng]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const onScopeClick = useCallback((e: MouseEvent<HTMLCanvasElement>) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    const px = e.clientX - r.left, py = e.clientY - r.top;
+    let best: string | null = null, bd = 14 * 14;
+    for (const h of hitRef.current) {
+      const d = (h.x - px) ** 2 + (h.y - py) ** 2;
+      if (d < bd) { bd = d; best = h.id; }
+    }
+    setSelectedId(best);
+  }, []);
+
+  const zoom = useCallback((dir: 1 | -1) => {
+    setRange(cur => {
+      const i = RANGES_NM.indexOf(cur);
+      const n = Math.max(0, Math.min(RANGES_NM.length - 1, (i < 0 ? 2 : i) + dir));
+      return RANGES_NM[n];
+    });
+  }, []);
 
   const toggle = () => {
     const next = !open;
@@ -272,7 +570,18 @@ export default function RadarScope({ flights, center, weatherRadar, onWeatherRad
     if (next) onOpen();
   };
 
-  const military = contacts.filter(k => k.kind === 'military').length;
+  const counts = useMemo(() => {
+    const c: Record<Kind, number> = { commercial: 0, private: 0, jets: 0, military: 0 };
+    let emerg = 0;
+    for (const k of contacts) { c[k.kind]++; if (k.emergency) emerg++; }
+    return { ...c, emerg };
+  }, [contacts]);
+
+  const pal = PHOSPHOR[phosphor];
+  const fg = pal.fg;
+  const dim = (a: number) => `rgba(${pal.rgb},${a})`;
+  const selected = selectedId ? contacts.find(k => k.id === selectedId) ?? null : null;
+  const threat = counts.emerg > 0 ? { t: 'ACİL DURUM', c: EMERG } : counts.military > 0 ? { t: 'YÜKSEK', c: MIL_RED } : { t: 'NORMAL', c: fg };
 
   return (
     <>
@@ -289,69 +598,227 @@ export default function RadarScope({ flights, center, weatherRadar, onWeatherRad
         {open && (
           <motion.div
             drag
+            dragControls={dragControls}
+            dragListener={false}
             dragMomentum={false}
-            initial={{ opacity: 0, scale: 0.92 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.92 }}
-            className="fixed z-[900] right-4 md:right-[84px] top-20 w-[420px] max-w-[calc(100vw-1.5rem)] pointer-events-auto font-mono bg-black/90 border border-[var(--gold-primary)]/40 shadow-[0_0_40px_rgba(var(--gold-rgb),0.18)] hacker-frame"
+            initial={{ opacity: 0, scale: 0.96, y: -6 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: -6 }}
+            transition={{ duration: 0.18 }}
+            className="fixed z-[900] right-3 md:right-[84px] top-20 w-[700px] max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-6rem)] overflow-y-auto pointer-events-auto font-mono select-none"
+            style={{
+              background: 'linear-gradient(180deg, #0b0f0d 0%, #050706 100%)',
+              border: `1px solid ${dim(0.35)}`,
+              boxShadow: `0 0 0 1px rgba(0,0,0,0.9), 0 18px 60px rgba(0,0,0,0.75), 0 0 36px ${dim(0.12)}`,
+            }}
           >
-            <div className="flex items-center justify-between px-3 py-2 border-b border-[var(--gold-primary)]/25 cursor-move">
-              <div className="flex items-center gap-2 text-[10px] tracking-[0.3em] text-[var(--gold-primary)]">
-                <Radar className="w-3.5 h-3.5" /> ALPER // RADAR
+            {/* başlık çubuğu */}
+            <div
+              onPointerDown={e => dragControls.start(e)}
+              className="flex items-center justify-between px-3 py-1.5 cursor-move"
+              style={{ borderBottom: `1px solid ${dim(0.25)}`, background: dim(0.05) }}
+            >
+              <div className="flex items-center gap-2 text-[10px] tracking-[0.28em]" style={{ color: fg }}>
+                <Radar className="w-3.5 h-3.5" />
+                <span className="font-bold">ALPER</span>
+                <span style={{ color: dim(0.5) }}>{'// HAVA SAVUNMA PPI'}</span>
+                <span className="ml-2 inline-flex items-center gap-1 text-[8px] tracking-[0.2em]" style={{ color: MIL_RED }}>
+                  <span className="w-1.5 h-1.5 rounded-full animate-pulse" style={{ background: MIL_RED }} /> CANLI
+                </span>
               </div>
-              <div className="flex items-center gap-1">
-              <button
-                onClick={() => { const m = toggleRadarMuted(); if (!m) radarSweepFx(true); }}
-                className={`p-0.5 hover:bg-white/10 ${muted ? 'text-[var(--text-muted)]' : 'text-[var(--gold-primary)]'}`}
-                aria-label={muted ? 'Sesi aç' : 'Sesi kapat'}
-                title={muted ? 'Sesi aç' : 'Sesi kapat'}
-              >
-                {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
-              </button>
-              <button onClick={() => setOpen(false)} className="p-0.5 hover:bg-white/10" aria-label="Kapat">
-                <X className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-              </button>
-              </div>
-            </div>
-
-            <div className="px-4 pt-3 flex justify-center relative">
-              <canvas ref={canvasRef} style={{ width: 360, height: 360 }} className="rounded-full border border-[var(--gold-primary)]/30 bg-black" />
-              <span className="absolute top-3 left-1/2 -translate-x-1/2 text-[8px] text-[var(--gold-primary)]/70">N</span>
-              <span className="absolute bottom-0.5 right-5 text-[8px] text-[var(--gold-primary)]/60">{range} KM</span>
-            </div>
-
-            <div className="px-3 pt-2 flex items-center gap-1">
-              {RANGES.map(r => (
-                <button key={r} onClick={() => setRange(r)}
-                  className={`flex-1 text-[9px] py-1 border ${r === range ? 'border-[var(--gold-primary)] text-black bg-[var(--gold-primary)]' : 'border-[var(--gold-primary)]/25 text-[var(--gold-primary)]/80 hover:bg-[var(--gold-primary)]/10'}`}>
-                  {r}KM
+              <div className="flex items-center gap-1" onPointerDown={e => e.stopPropagation()}>
+                <button
+                  onClick={() => setPhosphor(p => (p === 'green' ? 'amber' : 'green'))}
+                  className="px-1.5 py-0.5 text-[8px] tracking-widest border hover:bg-white/5"
+                  style={{ borderColor: dim(0.3), color: fg }}
+                  title="Fosfor rengi"
+                >
+                  {phosphor === 'green' ? 'P1 YEŞİL' : 'P3 AMBER'}
                 </button>
-              ))}
+                <button
+                  onClick={() => { const m = toggleRadarMuted(); if (!m) radarSweepFx(true); }}
+                  className="p-0.5 hover:bg-white/10"
+                  style={{ color: muted ? dim(0.4) : fg }}
+                  aria-label={muted ? 'Sesi aç' : 'Sesi kapat'}
+                  title={muted ? 'Sesi aç' : 'Sesi kapat'}
+                >
+                  {muted ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
+                </button>
+                <button onClick={() => setOpen(false)} className="p-0.5 hover:bg-white/10" aria-label="Kapat">
+                  <X className="w-3.5 h-3.5" style={{ color: dim(0.6) }} />
+                </button>
+              </div>
             </div>
 
-            <div className="px-3 pt-2 grid grid-cols-3 gap-1 text-center">
-              <div className="border border-[var(--gold-primary)]/20 py-1"><div className="text-sm text-[var(--gold-primary)]">{contacts.length}</div><div className="text-[7.5px] text-[var(--text-muted)]">HEDEF</div></div>
-              <div className="border border-[#FF1744]/30 py-1"><div className="text-sm text-[#FF1744]">{military}</div><div className="text-[7.5px] text-[var(--text-muted)]">ASKERİ</div></div>
-              <div className="border border-[var(--gold-primary)]/20 py-1"><div className="text-[10px] text-[var(--gold-primary)] mt-1">{origin.lat.toFixed(2)},{origin.lng.toFixed(2)}</div><div className="text-[7.5px] text-[var(--text-muted)]">MERKEZ</div></div>
-            </div>
-
-            <button onClick={() => { radarSweepFx(!weatherRadar); onWeatherRadar(!weatherRadar); }}
-              className={`mx-3 mt-2 w-[calc(100%-1.5rem)] flex items-center justify-center gap-2 text-[9px] tracking-widest py-1.5 border ${weatherRadar ? 'border-[#00B0FF] text-[#00B0FF] bg-[#00B0FF]/10' : 'border-white/15 text-white/60 hover:text-white'}`}>
-              <CloudRain className="w-3.5 h-3.5" /> HAVA RADARI {weatherRadar ? 'AÇIK' : 'KAPALI'}
-            </button>
-
-            <div className="mx-3 my-2 max-h-[120px] overflow-y-auto border-t border-[var(--gold-primary)]/15 pt-1">
-              {contacts.length === 0 && (
-                <div className="text-[9px] text-[var(--text-muted)] py-2 text-center">Menzilde hedef yok. Haritayı kaydır veya menzili büyüt.</div>
-              )}
-              {contacts.slice(0, 40).map(k => (
-                <div key={k.id} className="flex items-center justify-between text-[9px] py-0.5">
-                  <span style={{ color: KIND_COLOR[k.kind] }}>▸ {(k.f.callsign || '???').trim()}</span>
-                  <span className="text-white/50">{Math.round(k.d)}km · {Math.round(k.b)}° · {k.f.alt ? `${Math.round(k.f.alt)}m` : '—'}</span>
+            <div className="flex flex-col md:flex-row gap-3 p-3">
+              {/* ── skop ── */}
+              <div className="md:w-[400px] w-full shrink-0">
+                <div
+                  className="relative mx-auto w-full max-w-[400px] p-[7px] rounded-full"
+                  style={{
+                    background: 'radial-gradient(circle at 30% 25%, #2a2f2c 0%, #0d100e 55%, #050605 100%)',
+                    boxShadow: `inset 0 2px 3px rgba(255,255,255,0.06), inset 0 -3px 6px rgba(0,0,0,0.8), 0 0 24px ${dim(0.1)}`,
+                  }}
+                >
+                  <div ref={wrapRef} className="relative w-full aspect-square rounded-full overflow-hidden" style={{ background: pal.bg }}>
+                    <canvas
+                      ref={canvasRef}
+                      onClick={onScopeClick}
+                      onWheel={e => zoom(e.deltaY > 0 ? 1 : -1)}
+                      className="absolute inset-0 cursor-crosshair"
+                    />
+                    {/* CRT tarama çizgileri + vinyet + cam yansıması */}
+                    <div
+                      className="absolute inset-0 pointer-events-none rounded-full"
+                      style={{
+                        backgroundImage: 'repeating-linear-gradient(0deg, rgba(0,0,0,0.22) 0px, rgba(0,0,0,0.22) 1px, transparent 1px, transparent 3px)',
+                        mixBlendMode: 'multiply',
+                      }}
+                    />
+                    <div
+                      className="absolute inset-0 pointer-events-none rounded-full"
+                      style={{
+                        background: 'radial-gradient(circle at 50% 50%, transparent 58%, rgba(0,0,0,0.55) 88%, rgba(0,0,0,0.85) 100%), radial-gradient(ellipse at 32% 18%, rgba(255,255,255,0.06) 0%, transparent 38%)',
+                      }}
+                    />
+                  </div>
                 </div>
-              ))}
+
+                {/* menzil + tarama kontrolleri */}
+                <div className="mt-2.5 flex items-center gap-1">
+                  <button onClick={() => zoom(-1)} className="p-1 border hover:bg-white/5" style={{ borderColor: dim(0.3), color: fg }} aria-label="Yakınlaştır">
+                    <Minus className="w-3 h-3" />
+                  </button>
+                  {RANGES_NM.map(r => (
+                    <button key={r} onClick={() => setRange(r)}
+                      className="flex-1 text-[9px] py-1 border tracking-wider transition-colors"
+                      style={r === range
+                        ? { borderColor: fg, background: fg, color: '#000', fontWeight: 700 }
+                        : { borderColor: dim(0.25), color: dim(0.8) }}>
+                      {r} NM
+                    </button>
+                  ))}
+                  <button onClick={() => zoom(1)} className="p-1 border hover:bg-white/5" style={{ borderColor: dim(0.3), color: fg }} aria-label="Uzaklaştır">
+                    <Plus className="w-3 h-3" />
+                  </button>
+                </div>
+                <div className="mt-1 flex items-center gap-1 text-[8px]">
+                  <span className="tracking-[0.2em] mr-1" style={{ color: dim(0.5) }}>TARAMA</span>
+                  {RPMS.map(v => (
+                    <button key={v} onClick={() => setRpm(v)} className="px-2 py-0.5 border"
+                      style={v === rpm ? { borderColor: fg, color: fg, background: dim(0.12) } : { borderColor: dim(0.2), color: dim(0.6) }}>
+                      {v} RPM
+                    </button>
+                  ))}
+                  <button onClick={() => setShowLabels(s => !s)} className="ml-auto px-2 py-0.5 border"
+                    style={showLabels ? { borderColor: fg, color: fg, background: dim(0.12) } : { borderColor: dim(0.2), color: dim(0.6) }}>
+                    VERİ BLOĞU {showLabels ? 'AÇIK' : 'KAPALI'}
+                  </button>
+                </div>
+              </div>
+
+              {/* ── durum paneli ── */}
+              <div className="flex-1 min-w-0 flex flex-col gap-2">
+                <Section rgb={pal.rgb} title="SİSTEM DURUMU">
+                  <Row rgb={pal.rgb} fg={fg} k="MOD" v="HAVA ARAMA · TWS" />
+                  <Row rgb={pal.rgb} fg={fg} k="MENZİL" v={`${range} NM`} />
+                  <Row rgb={pal.rgb} fg={fg} k="TARAMA" v={`${rpm} RPM`} />
+                  <Row rgb={pal.rgb} fg={fg} k="VEKTÖR" v={`${range / 60} DK`} />
+                  <Row rgb={pal.rgb} fg={fg} k="UTC" v={clock} />
+                  <Row rgb={pal.rgb} fg={fg} k="KONUM" v={<span className="text-[9px]">{dms(origin.lat, 'K', 'G')} {dms(origin.lng, 'D', 'B')}</span>} />
+                  <Row rgb={pal.rgb} fg={fg} k="TEHDİT" v={<span className="font-bold">{threat.t}</span>} c={threat.c} />
+                </Section>
+
+                <Section rgb={pal.rgb} title={`TEMASLAR · ${contacts.length}`}>
+                  <div className="grid grid-cols-2 gap-x-3">
+                    {KINDS.map(kd => (
+                      <div key={kd} className="flex items-center justify-between leading-[1.6]">
+                        <span className="flex items-center gap-1.5" style={{ color: dim(0.6) }}>
+                          <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden>
+                            {kd === 'military' ? <path d="M5 0.5 L9.5 5 L5 9.5 L0.5 5 Z" fill="none" stroke={pal.kind[kd]} strokeWidth="1.3" />
+                              : kd === 'private' ? <rect x="1.5" y="1.5" width="7" height="7" fill="none" stroke={pal.kind[kd]} strokeWidth="1.3" />
+                              : <circle cx="5" cy="5" r="3.6" fill="none" stroke={pal.kind[kd]} strokeWidth="1.3" />}
+                          </svg>
+                          {KIND_LABEL[kd]}
+                        </span>
+                        <span className="tabular-nums font-bold" style={{ color: pal.kind[kd] }}>{counts[kd]}</span>
+                      </div>
+                    ))}
+                  </div>
+                  {counts.emerg > 0 && <div className="mt-1 font-bold animate-pulse" style={{ color: EMERG }}>⚠ ACİL SQUAWK: {counts.emerg}</div>}
+                </Section>
+
+                <Section rgb={pal.rgb} title="İZ KİLİDİ">
+                  {selected ? (
+                    <>
+                      <div className="flex items-center justify-between mb-0.5">
+                        <span className="flex items-center gap-1.5 font-bold text-[11px]" style={{ color: selected.emergency ? EMERG : pal.kind[selected.kind] }}>
+                          <Crosshair className="w-3 h-3" /> {(selected.f.callsign || '').trim() || '———'}
+                        </span>
+                        <span style={{ color: dim(0.55) }}>{selected.track}</span>
+                      </div>
+                      <Row rgb={pal.rgb} fg={fg} k="SINIF" v={KIND_LABEL[selected.kind]} c={pal.kind[selected.kind]} />
+                      {selected.f.model && selected.f.model !== 'Unknown' && <Row rgb={pal.rgb} fg={fg} k="TİP" v={selected.f.model} />}
+                      {selected.f.registration && selected.f.registration !== 'N/A' && <Row rgb={pal.rgb} fg={fg} k="TESCİL" v={selected.f.registration} />}
+                      {selected.f.icao24 && <Row rgb={pal.rgb} fg={fg} k="ICAO" v={selected.f.icao24.toUpperCase()} />}
+                      <Row rgb={pal.rgb} fg={fg} k="SQUAWK" v={selected.f.squawk || '----'} c={selected.emergency ? EMERG : undefined} />
+                      <Row rgb={pal.rgb} fg={fg} k="KERTERİZ / MSF" v={`${pad3(selected.b)}° / ${selected.d.toFixed(1)} NM`} />
+                      <Row rgb={pal.rgb} fg={fg} k="İRTİFA" v={`FL${flightLevel(selected.f.alt)}${selected.f.alt != null ? ` · ${Math.round(selected.f.alt)} m` : ''}`} />
+                      <Row rgb={pal.rgb} fg={fg} k="YER HIZI" v={selected.f.speed_knots ? `${Math.round(selected.f.speed_knots)} kt` : '---'} />
+                      <Row rgb={pal.rgb} fg={fg} k="ROTA" v={selected.f.heading != null ? `${pad3(selected.f.heading)}°` : '---'} />
+                      <button onClick={() => setSelectedId(null)} className="mt-1 w-full text-[8px] py-0.5 border tracking-widest hover:bg-white/5" style={{ borderColor: dim(0.25), color: dim(0.7) }}>
+                        KİLİDİ BIRAK
+                      </button>
+                    </>
+                  ) : selectedId ? (
+                    <div className="py-1 font-bold" style={{ color: MIL_RED }}>İZ KAYBI — hedef menzil dışında</div>
+                  ) : (
+                    <div className="py-1" style={{ color: dim(0.45) }}>Kilitlemek için ekranda bir hedefe veya listeden bir ize tıkla.</div>
+                  )}
+                </Section>
+
+                <button onClick={() => { radarSweepFx(!weatherRadar); onWeatherRadar(!weatherRadar); }}
+                  className="flex items-center justify-center gap-2 text-[9px] tracking-widest py-1.5 border transition-colors"
+                  style={weatherRadar
+                    ? { borderColor: '#00B0FF', color: '#00B0FF', background: 'rgba(0,176,255,0.1)' }
+                    : { borderColor: 'rgba(255,255,255,0.15)', color: 'rgba(255,255,255,0.6)' }}>
+                  <CloudRain className="w-3.5 h-3.5" /> HAVA RADARI {weatherRadar ? 'AÇIK' : 'KAPALI'}
+                </button>
+              </div>
             </div>
-            <div className="px-3 pb-2 text-[7.5px] text-[var(--text-muted)]">KAYNAK: OpenSky / ADS-B · RainViewer · merkez = harita merkezi</div>
+
+            {/* ── iz listesi ── */}
+            <div className="mx-3 mb-2 border" style={{ borderColor: dim(0.2) }}>
+              <div className="grid grid-cols-[52px_1fr_36px_48px_40px_40px_40px] gap-1 px-2 py-1 text-[8px] tracking-[0.15em]" style={{ color: dim(0.5), borderBottom: `1px solid ${dim(0.15)}`, background: dim(0.04) }}>
+                <span>İZ</span><span>ÇAĞRI</span><span>SNF</span><span className="text-right">MSF</span><span className="text-right">KRT</span><span className="text-right">FL</span><span className="text-right">HIZ</span>
+              </div>
+              <div className="max-h-[132px] overflow-y-auto">
+                {contacts.length === 0 && (
+                  <div className="text-[9px] py-3 text-center" style={{ color: dim(0.45) }}>Menzilde temas yok. Haritayı kaydır veya menzili büyüt.</div>
+                )}
+                {contacts.slice(0, 60).map(k => {
+                  const col = k.emergency ? EMERG : pal.kind[k.kind];
+                  const isSel = k.id === selectedId;
+                  return (
+                    <button key={k.id} onClick={() => setSelectedId(isSel ? null : k.id)}
+                      className="w-full grid grid-cols-[52px_1fr_36px_48px_40px_40px_40px] gap-1 px-2 py-[3px] text-[9px] text-left tabular-nums hover:bg-white/5"
+                      style={isSel ? { background: dim(0.12), boxShadow: `inset 2px 0 0 ${col}` } : undefined}>
+                      <span style={{ color: dim(0.55) }}>{k.track}</span>
+                      <span className="truncate font-bold" style={{ color: col }}>{(k.f.callsign || '').trim() || '———'}</span>
+                      <span style={{ color: col }}>{KIND_SHORT[k.kind]}</span>
+                      <span className="text-right" style={{ color: dim(0.85) }}>{k.d.toFixed(0)}</span>
+                      <span className="text-right" style={{ color: dim(0.85) }}>{pad3(k.b)}</span>
+                      <span className="text-right" style={{ color: dim(0.85) }}>{flightLevel(k.f.alt)}</span>
+                      <span className="text-right" style={{ color: dim(0.85) }}>{k.f.speed_knots ? Math.round(k.f.speed_knots) : '---'}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="px-3 pb-2 flex justify-between text-[7.5px] tracking-wider" style={{ color: dim(0.4) }}>
+              <span>KAYNAK: OpenSky / ADS-B · RainViewer</span>
+              <span>MERKEZ = HARİTA MERKEZİ · MSF NM · FL = 100 ft</span>
+            </div>
           </motion.div>
         )}
       </AnimatePresence>
