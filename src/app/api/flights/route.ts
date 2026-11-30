@@ -132,7 +132,7 @@ const ADSBFI_GAP_MS = 1100;
 async function fetchAdsbFiRegion(lat: number, lon: number): Promise<any[]> {
   try {
     const res = await stealthFetch(`${ADSBFI_BASE}/lat/${lat}/lon/${lon}/dist/${ADSB_MAX_DIST}`, {
-      signal: AbortSignal.timeout(12000),
+      signal: AbortSignal.timeout(8000),
     });
     if (res.ok) {
       const data = await res.json();
@@ -153,7 +153,7 @@ const ADSBLOL_BASE = 'https://api.adsb.lol/v2';
 async function fetchAdsbLolRegion(lat: number, lon: number): Promise<any[]> {
   try {
     const res = await stealthFetch(`${ADSBLOL_BASE}/lat/${lat}/lon/${lon}/dist/${ADSB_MAX_DIST}`, {
-      signal: AbortSignal.timeout(12000),
+      signal: AbortSignal.timeout(8000),
     });
     if (res.ok) {
       const data = await res.json();
@@ -266,6 +266,39 @@ let osSnapshot: any[] = [];
 let osSnapshotTime = 0;
 let fetchPromise: Promise<any> | null = null;
 
+// ── Regional sweep snapshot (fallback when OpenSky is unavailable) ──
+let regSnapshot: any[] = [];
+let regSnapshotTime = 0;
+let regSweepPromise: Promise<void> | null = null;
+const REG_CONCURRENCY = 6;
+const REG_FIRST_WAIT_MS = 20000;
+
+async function runRegionalSweep(): Promise<void> {
+  const out: any[] = [];
+  const seen = new Set<string>();
+  let i = 0;
+  // adsb.lol tolerates parallel requests; adsb.fi is only asked for a region
+  // adsb.lol returned nothing for, which keeps it under its ~1 req/s budget.
+  const worker = async () => {
+    while (i < REGIONS.length) {
+      const r = REGIONS[i++];
+      let ac = await fetchAdsbLolRegion(r.lat, r.lon);
+      if (ac.length === 0) {
+        ac = await fetchAdsbFiRegion(r.lat, r.lon);
+        await new Promise(res => setTimeout(res, ADSBFI_GAP_MS));
+      }
+      ingestAc(ac, out, seen);
+    }
+  };
+  await Promise.all(Array.from({ length: REG_CONCURRENCY }, worker));
+  if (out.length > 0) {
+    regSnapshot = out;
+    regSnapshotTime = Date.now();
+  } else {
+    console.error('[ALPER] regional sweep: adsb.lol and adsb.fi both returned zero aircraft');
+  }
+}
+
 // Back off from OpenSky after a 429 so the daily quota can reset.
 // Re-poking a limited endpoint on every cache miss keeps the IP throttled.
 let openSkyCooldownUntil = 0;
@@ -352,8 +385,8 @@ export async function GET() {
       Date.now() - osSnapshotTime < openSkyInterval();
     const token = skipOpenSky ? null : await getOpenSkyToken();
     const osInit: RequestInit = token
-      ? { signal: AbortSignal.timeout(30000), headers: { Authorization: `Bearer ${token}` } }
-      : { signal: AbortSignal.timeout(30000) };
+      ? { signal: AbortSignal.timeout(15000), headers: { Authorization: `Bearer ${token}` } }
+      : { signal: AbortSignal.timeout(15000) };
 
     const [milRes, osRes] = await Promise.allSettled([
       stealthFetch(`${ADSBFI_BASE}/mil`, { signal: AbortSignal.timeout(15000) }),
@@ -384,6 +417,12 @@ export async function GET() {
 
     // Refresh the OpenSky snapshot when one was due; otherwise the existing one
     // carries over untouched.
+    if (osRes.status === 'rejected' && !skipOpenSky) {
+      // Unreachable or timed out (blocked network, VPN, firewall): back off
+      // instead of paying the timeout on every request.
+      openSkyCooldownUntil = Date.now() + OPENSKY_COOLDOWN;
+      console.warn('[ALPER] OpenSky unreachable — cooling down 15 min:', (osRes.reason as any)?.message || osRes.reason);
+    }
     if (osRes.status === 'fulfilled') {
       if (osRes.value.status === 429) {
         openSkyCooldownUntil = Date.now() + OPENSKY_COOLDOWN;
@@ -431,12 +470,17 @@ export async function GET() {
       source = 'regional';
       console.warn('[ALPER] no OpenSky snapshot — falling back to adsb.fi/adsb.lol regional sweep');
 
-      for (const r of REGIONS) {
-        let regional = await fetchAdsbFiRegion(r.lat, r.lon);
-        if (regional.length === 0) regional = await fetchAdsbLolRegion(r.lat, r.lon);
-        ingestAc(regional, allRaw, seenHex);
-        await new Promise(resolve => setTimeout(resolve, ADSBFI_GAP_MS));
+      // The sweep runs in the background into its own snapshot so a slow or
+      // throttled provider can never hold the response (and the military feed
+      // already in hand) hostage. The first cold request waits a bounded time
+      // for it; later ones serve the last snapshot while a refresh runs.
+      if (!regSweepPromise && Date.now() - regSnapshotTime > CACHE_TTL) {
+        regSweepPromise = runRegionalSweep().finally(() => { regSweepPromise = null; });
       }
+      if (regSnapshot.length === 0 && regSweepPromise) {
+        await Promise.race([regSweepPromise, new Promise(r => setTimeout(r, REG_FIRST_WAIT_MS))]);
+      }
+      ingestAc(regSnapshot, allRaw, seenHex);
 
       if (allRaw.length === 0) {
         console.error(
@@ -485,6 +529,7 @@ export async function GET() {
       providers: {
         adsbfi_mil:      milCount,
         adsbfi_regional: openSkyWorked ? 0 : allRaw.length - milCount,
+        regional_age_s:  regSnapshotTime ? Math.round((Date.now() - regSnapshotTime) / 1000) : null,
         opensky:         osSnapshot.length,
         opensky_auth:    hasOpenSkyCreds(),
         opensky_age_s:   osSnapshotTime ? Math.round((Date.now() - osSnapshotTime) / 1000) : null,
@@ -496,7 +541,9 @@ export async function GET() {
   try {
     const data = await fetchPromise;
     cachedData = data;
-    lastFetchTime = Date.now();
+    // A thin payload (cold start, sweep still running) expires in 10s so the
+    // next poll picks up the regional snapshot instead of waiting out the TTL.
+    lastFetchTime = data.total < 100 ? Date.now() - CACHE_TTL + 10000 : Date.now();
     fetchPromise = null;
     return NextResponse.json(data, {
       headers: {

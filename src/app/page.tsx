@@ -1042,8 +1042,16 @@ export default function Dashboard() {
     // Flights
     if (activeLayers.flights || activeLayers.military || activeLayers.jets || activeLayers.private) {
       if (!layerFetchedRef.current.has('flights')) {
-        fetchEndpoint('/api/flights');
         layerFetchedRef.current.add('flights');
+        // A cold server may answer with only the military feed while the
+        // civil-traffic sweep is still running; retry briefly until it lands
+        // instead of waiting for the 5-minute poll.
+        const loadFlights = async (attempt = 0) => {
+          await fetchEndpoint('/api/flights');
+          const civil = (dataRef.current.commercial_flights?.length || 0) + (dataRef.current.private_flights?.length || 0);
+          if (civil === 0 && attempt < 8) setTimeout(() => loadFlights(attempt + 1), 15000);
+        };
+        loadFlights();
       }
     }
     // Satellites (any satellite sub-layer triggers fetch)
