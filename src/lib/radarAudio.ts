@@ -81,106 +81,73 @@ export function toggleRadarMuted(): boolean {
 }
 
 /*
- * Gerçek sonar "pingi": saf bir ton, hafif aşağı kayan perde, uzun kuyruk
- * ve geri besleme gecikmesiyle "dııınk … ıınk … nk" yankısı. Denizaltı
- * sonarı gibi, metalik bir tınıyla.
+ * Klasik denizaltı radar/sonar sesi: temiz, yüksek bir "piiiiing",
+ * uzun su altı yankısı (sentetik reverb) ve hedeften dönen sönük yankı.
  */
-function sonarPing(freq: number, level: number, decay: number): void {
+let reverb: ConvolverNode | null = null;
+function getReverb(ctx: AudioContext, master: GainNode): ConvolverNode {
+  if (reverb && reverb.context === ctx) return reverb;
+  const len = Math.floor(ctx.sampleRate * 3.2);
+  const ir = ctx.createBuffer(2, len, ctx.sampleRate);
+  for (let ch = 0; ch < 2; ch++) {
+    const d = ir.getChannelData(ch);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2);
+  }
+  reverb = ctx.createConvolver();
+  reverb.buffer = ir;
+  const wet = ctx.createGain();
+  wet.gain.value = 0.55;
+  reverb.connect(wet).connect(master);
+  return reverb;
+}
+
+function sonarPingAt(freq: number, level: number, decay: number, t0: number, dest?: AudioNode): void {
   const e = ensureEngine();
   if (!e) return;
   const { ctx, master } = e;
-  const t0 = ctx.currentTime;
-
+  const out = dest ?? master;
+  const rv = getReverb(ctx, master);
   const osc = ctx.createOscillator();
-  const osc2 = ctx.createOscillator(); // metalik üst ton
+  const osc2 = ctx.createOscillator(); // hafif metalik parlaklık
+  const g2 = ctx.createGain();
   const gain = ctx.createGain();
   osc.type = 'sine';
   osc2.type = 'sine';
   osc.frequency.setValueAtTime(freq, t0);
-  osc.frequency.exponentialRampToValueAtTime(freq * 0.86, t0 + decay);
-  osc2.frequency.setValueAtTime(freq * 2.01, t0);
-  osc2.frequency.exponentialRampToValueAtTime(freq * 1.7, t0 + decay);
-  const g2 = ctx.createGain();
-  g2.gain.value = 0.25;
-
+  osc2.frequency.setValueAtTime(freq * 2.0, t0);
+  g2.gain.value = 0.08;
   gain.gain.setValueAtTime(0.0001, t0);
-  gain.gain.exponentialRampToValueAtTime(level, t0 + 0.006);
+  gain.gain.exponentialRampToValueAtTime(level, t0 + 0.01);
+  gain.gain.exponentialRampToValueAtTime(level * 0.35, t0 + 0.35);
   gain.gain.exponentialRampToValueAtTime(0.0001, t0 + decay);
-
-  // yankı: iki kademeli gecikme + geri besleme
-  const delay = ctx.createDelay(1.0);
-  delay.delayTime.value = 0.26;
-  const fb = ctx.createGain();
-  fb.gain.value = 0.3;
-  const echoTone = ctx.createBiquadFilter();
-  echoTone.type = 'lowpass';
-  echoTone.frequency.value = freq * 1.6;
-
   osc.connect(gain);
   osc2.connect(g2).connect(gain);
-  gain.connect(master);
-  gain.connect(delay);
-  delay.connect(echoTone).connect(fb);
-  fb.connect(delay);
-  delay.connect(master);
-
+  gain.connect(out);
+  gain.connect(rv);
   osc.start(t0); osc2.start(t0);
   osc.stop(t0 + decay + 0.05); osc2.stop(t0 + decay + 0.05);
 }
 
-/* ── Tekil ping: sweep yeni bir hedefin üstünden geçince ──
-   Daha ağır, ciddi bir sonar: alçak perde, uzun kuyruk. */
-export function radarPing(military = false): void {
-  if (muted) return;
-  sonarPing(military ? 329.63 : 261.63, military ? 0.24 : 0.19, military ? 0.95 : 1.15);
+function sonarPing(freq: number, level: number, decay: number): void {
+  const e = ensureEngine();
+  if (!e) return;
+  sonarPingAt(freq, level, decay, e.ctx.currentTime);
 }
 
-/* ── Askeri temas: alçalan perdeli "lock-on" sonar alarmı ── */
+/* ── Tekil ping: sweep bir hedefin üstünden geçince (sönük dönüş yankısı) ── */
+export function radarPing(military = false): void {
+  if (muted) return;
+  sonarPing(military ? 1320 : 1175, military ? 0.11 : 0.08, 1.4);
+}
+
+/* ── Askeri temas: çift sonar pingi ── */
 export function radarAlert(): void {
   if (muted) return;
   const e = ensureEngine();
   if (!e) return;
-  // iki hızlı sonar pingi + alçak bir uyarı vuruşu
-  sonarPing(392, 0.26, 0.7);
-  const { ctx, master } = e;
-  const t1 = ctx.currentTime + 0.22;
-  sonarPingAt(261.63, 0.24, 0.85, t1);
-  // alarmı alttan dolduran kısa alçak darbe
-  const sub = ctx.createOscillator();
-  const sg = ctx.createGain();
-  sub.type = 'sine';
-  sub.frequency.setValueAtTime(120, ctx.currentTime);
-  sub.frequency.exponentialRampToValueAtTime(60, ctx.currentTime + 0.4);
-  sg.gain.setValueAtTime(0.0001, ctx.currentTime);
-  sg.gain.exponentialRampToValueAtTime(0.18, ctx.currentTime + 0.02);
-  sg.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.45);
-  sub.connect(sg).connect(master);
-  sub.start(); sub.stop(ctx.currentTime + 0.5);
-}
-
-function sonarPingAt(freq: number, level: number, decay: number, t0: number): void {
-  const e = ensureEngine();
-  if (!e) return;
-  const { ctx, master } = e;
-  const osc = ctx.createOscillator();
-  const gain = ctx.createGain();
-  osc.type = 'sine';
-  osc.frequency.setValueAtTime(freq, t0);
-  osc.frequency.exponentialRampToValueAtTime(freq * 0.86, t0 + decay);
-  gain.gain.setValueAtTime(0.0001, t0);
-  gain.gain.exponentialRampToValueAtTime(level, t0 + 0.006);
-  gain.gain.exponentialRampToValueAtTime(0.0001, t0 + decay);
-  const delay = ctx.createDelay(1.0);
-  delay.delayTime.value = 0.26;
-  const fb = ctx.createGain();
-  fb.gain.value = 0.4;
-  osc.connect(gain);
-  gain.connect(master);
-  gain.connect(delay);
-  delay.connect(fb).connect(delay);
-  delay.connect(master);
-  osc.start(t0);
-  osc.stop(t0 + decay + 0.05);
+  const t = e.ctx.currentTime;
+  sonarPingAt(1320, 0.16, 1.6, t);
+  sonarPingAt(1320, 0.12, 1.8, t + 0.32);
 }
 
 /* ── Hava radarı aç/kapa: kısa süpürme sesi ── */
@@ -207,15 +174,14 @@ export function radarSweepFx(on: boolean): void {
   osc.stop(t0 + 0.36);
 }
 
-/* ── Arka plan hacker ambient: dron + yavaş arpej, döngüsel ── */
+/* ── Arka plan: su altı uğultusu + her tarama turunda ana sonar pingi ── */
 export function startRadarAmbient(): void {
   const e = ensureEngine();
   if (!e) return;
   if (e.ambient) {
-    // zaten çalışıyor — sesi geri aç
     const now = e.ctx.currentTime;
     e.ambient.gain.cancelScheduledValues(now);
-    e.ambient.gain.linearRampToValueAtTime(muted ? 0 : 0.1, now + 0.6);
+    e.ambient.gain.linearRampToValueAtTime(muted ? 0 : 1, now + 0.6);
     return;
   }
   const { ctx, master } = e;
@@ -223,58 +189,35 @@ export function startRadarAmbient(): void {
   bed.gain.value = 0.0001;
   bed.connect(master);
 
-  // alçak dron
-  const droneA = ctx.createOscillator();
-  droneA.type = 'sawtooth';
-  droneA.frequency.value = 55; // A1
-  const droneB = ctx.createOscillator();
-  droneB.type = 'sine';
-  droneB.frequency.value = 82.4; // E2
-  const droneGain = ctx.createGain();
-  droneGain.gain.value = 0.5;
-  const lp = ctx.createBiquadFilter();
-  lp.type = 'lowpass';
-  lp.frequency.value = 320;
-  droneA.connect(droneGain);
-  droneB.connect(droneGain);
-  droneGain.connect(lp).connect(bed);
-  droneA.start();
-  droneB.start();
+  // derin su altı uğultusu (filtrelenmiş gürültü)
+  const nLen = ctx.sampleRate * 2;
+  const nb = ctx.createBuffer(1, nLen, ctx.sampleRate);
+  const nd = nb.getChannelData(0);
+  let lastN = 0;
+  for (let i = 0; i < nLen; i++) { lastN = (lastN + 0.02 * (Math.random() * 2 - 1)) / 1.02; nd[i] = lastN * 3.5; }
+  const noise = ctx.createBufferSource();
+  noise.buffer = nb;
+  noise.loop = true;
+  const nlp = ctx.createBiquadFilter();
+  nlp.type = 'lowpass';
+  nlp.frequency.value = 180;
+  const ng = ctx.createGain();
+  ng.gain.value = 0.05;
+  noise.connect(nlp).connect(ng).connect(bed);
+  noise.start();
 
-  // ağır, karanlık motif (alçak minör) — telaşsız, ciddi
-  const notes = [110, 130.81, 146.83, 130.81, 98, 110];
-  let step = 0;
-  const arpTimer = window.setInterval(() => {
-    if (muted) { step = (step + 1) % notes.length; return; }
-    const t0 = ctx.currentTime;
-    const osc = ctx.createOscillator();
-    const g = ctx.createGain();
-    osc.type = 'sine';
-    osc.frequency.value = notes[step % notes.length];
-    g.gain.setValueAtTime(0.0001, t0);
-    g.gain.exponentialRampToValueAtTime(0.05, t0 + 0.12);
-    g.gain.exponentialRampToValueAtTime(0.0001, t0 + 1.6);
-    const dl = ctx.createDelay();
-    dl.delayTime.value = 0.28;
-    const fb = ctx.createGain();
-    fb.gain.value = 0.3;
-    osc.connect(g);
-    g.connect(bed);
-    g.connect(dl);
-    dl.connect(fb).connect(dl);
-    dl.connect(bed);
-    osc.start(t0);
-    osc.stop(t0 + 1.8);
-    step++;
-  }, 1100);
+  // ana sonar pingi: radar süpürmesiyle aynı tempoda (4 sn)
+  const fire = () => { if (!muted) sonarPingAt(1046.5, 0.22, 2.6, ctx.currentTime, bed); };
+  fire();
+  const pingTimer = window.setInterval(fire, 4000);
 
   const now = ctx.currentTime;
-  bed.gain.linearRampToValueAtTime(muted ? 0 : 0.1, now + 1.2);
+  bed.gain.linearRampToValueAtTime(muted ? 0 : 1, now + 0.8);
 
   e.ambient = bed;
   e.stopAmbient = () => {
-    window.clearInterval(arpTimer);
-    try { droneA.stop(); droneB.stop(); } catch { /* yok say */ }
+    window.clearInterval(pingTimer);
+    try { noise.stop(); } catch { /* yok say */ }
   };
 }
 

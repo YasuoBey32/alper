@@ -114,20 +114,35 @@ function utcNow() {
   return `${String(n.getUTCHours()).padStart(2, '0')}:${String(n.getUTCMinutes()).padStart(2, '0')}:${String(n.getUTCSeconds()).padStart(2, '0')}Z`;
 }
 
-/* ── canvas sembolleri (NATO benzeri): daire sivil/dost, kare nötr, diamond düşman ── */
-function drawSymbol(g: CanvasRenderingContext2D, kind: Kind, x: number, y: number, s: number) {
+/* ── canvas sembolü: tespit edilen hava aracı, burnu rotasına dönük uçak ── */
+function drawSymbol(g: CanvasRenderingContext2D, kind: Kind, x: number, y: number, s: number, headingDeg = 0) {
+  g.save();
+  g.translate(x, y);
+  g.rotate(headingDeg * Math.PI / 180);
   g.beginPath();
-  if (kind === 'military') {
-    g.moveTo(x, y - s * 1.35); g.lineTo(x + s * 1.35, y); g.lineTo(x, y + s * 1.35); g.lineTo(x - s * 1.35, y); g.closePath();
-  } else if (kind === 'private') {
-    g.rect(x - s, y - s, s * 2, s * 2);
-  } else {
-    g.arc(x, y, s, 0, Math.PI * 2);
-  }
-  g.stroke();
-  // merkez nokta (boyanmış yankı)
-  g.fillRect(x - 1, y - 1, 2, 2);
-  if (kind === 'jets') { g.beginPath(); g.moveTo(x - s * 0.55, y - s * 0.55); g.lineTo(x + s * 0.55, y + s * 0.55); g.stroke(); }
+  g.moveTo(0, -s);
+  g.quadraticCurveTo(s * 0.13, -s * 0.9, s * 0.13, -s * 0.6);
+  g.lineTo(s * 0.13, -s * 0.2);
+  g.lineTo(s, s * 0.22);
+  g.lineTo(s, s * 0.38);
+  g.lineTo(s * 0.13, s * 0.18);
+  g.lineTo(s * 0.11, s * 0.68);
+  g.lineTo(s * 0.42, s * 0.9);
+  g.lineTo(s * 0.42, s);
+  g.lineTo(0, s * 0.9);
+  g.lineTo(-s * 0.42, s);
+  g.lineTo(-s * 0.42, s * 0.9);
+  g.lineTo(-s * 0.11, s * 0.68);
+  g.lineTo(-s * 0.13, s * 0.18);
+  g.lineTo(-s, s * 0.38);
+  g.lineTo(-s, s * 0.22);
+  g.lineTo(-s * 0.13, -s * 0.2);
+  g.lineTo(-s * 0.13, -s * 0.6);
+  g.quadraticCurveTo(-s * 0.13, -s * 0.9, 0, -s);
+  g.closePath();
+  g.fill();
+  if (kind === 'military') { g.lineWidth = 1; g.stroke(); }
+  g.restore();
 }
 
 function Row({ k, v, c, rgb, fg }: { k: string; v: ReactNode; c?: string; rgb: string; fg: string }) {
@@ -444,7 +459,7 @@ export default function RadarScope({ flights, center, weatherRadar, onWeatherRad
           ctx.globalAlpha = alpha;
         }
         ctx.lineWidth = 1.4;
-        drawSymbol(ctx, k.kind, x, y, k.kind === 'military' ? 4.6 : 4);
+        drawSymbol(ctx, k.kind, x, y, k.kind === 'military' ? 9 : 8, k.f.heading ?? 0);
 
         // hız vektörü
         const spd = k.f.speed_knots;
