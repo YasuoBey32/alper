@@ -87,17 +87,31 @@ export function toggleRadarMuted(): boolean {
 let reverb: ConvolverNode | null = null;
 function getReverb(ctx: AudioContext, master: GainNode): ConvolverNode {
   if (reverb && reverb.context === ctx) return reverb;
-  const len = Math.floor(ctx.sampleRate * 3.2);
+  const len = Math.floor(ctx.sampleRate * 6.5);
   const ir = ctx.createBuffer(2, len, ctx.sampleRate);
   for (let ch = 0; ch < 2; ch++) {
     const d = ir.getChannelData(ch);
-    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2);
+    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.2);
   }
   reverb = ctx.createConvolver();
   reverb.buffer = ir;
   const wet = ctx.createGain();
-  wet.gain.value = 0.55;
-  reverb.connect(wet).connect(master);
+  wet.gain.value = 0.9;
+  const dark = ctx.createBiquadFilter(); // karanlık, boğuk kuyruk
+  dark.type = 'lowpass';
+  dark.frequency.value = 2200;
+  // uzak, tekrar eden yankılar (geniş bir boşlukta dönen ses)
+  const far = ctx.createDelay(2.0);
+  far.delayTime.value = 0.62;
+  const farFb = ctx.createGain();
+  farFb.gain.value = 0.48;
+  const farTone = ctx.createBiquadFilter();
+  farTone.type = 'lowpass';
+  farTone.frequency.value = 1400;
+  reverb.connect(dark).connect(wet).connect(master);
+  wet.connect(far);
+  far.connect(farTone).connect(farFb).connect(far);
+  farFb.connect(master);
   return reverb;
 }
 
@@ -114,8 +128,11 @@ function sonarPingAt(freq: number, level: number, decay: number, t0: number, des
   osc.type = 'sine';
   osc2.type = 'sine';
   osc.frequency.setValueAtTime(freq, t0);
-  osc2.frequency.setValueAtTime(freq * 2.0, t0);
-  g2.gain.value = 0.08;
+  osc.frequency.exponentialRampToValueAtTime(freq * 0.94, t0 + decay);
+  // uğursuz gölge ton: yarım ses aşağıda, hafif titreşimli
+  osc2.frequency.setValueAtTime(freq * 0.944, t0);
+  osc2.frequency.exponentialRampToValueAtTime(freq * 0.88, t0 + decay);
+  g2.gain.value = 0.35;
   gain.gain.setValueAtTime(0.0001, t0);
   gain.gain.exponentialRampToValueAtTime(level, t0 + 0.01);
   gain.gain.exponentialRampToValueAtTime(level * 0.35, t0 + 0.35);
@@ -174,6 +191,40 @@ export function radarSweepFx(on: boolean): void {
   osc.stop(t0 + 0.36);
 }
 
+/* korku katmanı: her pingle gelen derin, kalp atışı gibi alçak darbe + ürpertici ince çığlık */
+function dread(ctx: AudioContext, out: AudioNode): void {
+  const t0 = ctx.currentTime;
+  for (const [dt, lvl] of [[0, 0.32], [0.28, 0.22]] as [number, number][]) {
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(58, t0 + dt);
+    o.frequency.exponentialRampToValueAtTime(34, t0 + dt + 0.5);
+    g.gain.setValueAtTime(0.0001, t0 + dt);
+    g.gain.exponentialRampToValueAtTime(lvl, t0 + dt + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0 + dt + 0.6);
+    o.connect(g).connect(out);
+    o.start(t0 + dt); o.stop(t0 + dt + 0.65);
+  }
+  const w = ctx.createOscillator();
+  const wg = ctx.createGain();
+  const lfo = ctx.createOscillator();
+  const lg = ctx.createGain();
+  w.type = 'sine';
+  w.frequency.value = 2489; // ince, yüksek ve rahatsız edici
+  lfo.frequency.value = 5.5;
+  lg.gain.value = 18;
+  lfo.connect(lg).connect(w.frequency);
+  wg.gain.setValueAtTime(0.0001, t0 + 0.4);
+  wg.gain.exponentialRampToValueAtTime(0.012, t0 + 1.4);
+  wg.gain.exponentialRampToValueAtTime(0.0001, t0 + 3.2);
+  w.connect(wg).connect(out);
+  const e = engine;
+  if (e) wg.connect(getReverb(ctx, e.master));
+  w.start(t0 + 0.4); lfo.start(t0 + 0.4);
+  w.stop(t0 + 3.3); lfo.stop(t0 + 3.3);
+}
+
 /* ── Arka plan: su altı uğultusu + her tarama turunda ana sonar pingi ── */
 export function startRadarAmbient(): void {
   const e = ensureEngine();
@@ -200,14 +251,14 @@ export function startRadarAmbient(): void {
   noise.loop = true;
   const nlp = ctx.createBiquadFilter();
   nlp.type = 'lowpass';
-  nlp.frequency.value = 180;
+  nlp.frequency.value = 120;
   const ng = ctx.createGain();
-  ng.gain.value = 0.05;
+  ng.gain.value = 0.09;
   noise.connect(nlp).connect(ng).connect(bed);
   noise.start();
 
   // ana sonar pingi: radar süpürmesiyle aynı tempoda (4 sn)
-  const fire = () => { if (!muted) sonarPingAt(1046.5, 0.22, 2.6, ctx.currentTime, bed); };
+  const fire = () => { if (!muted) { sonarPingAt(880, 0.22, 3.6, ctx.currentTime, bed); dread(ctx, bed); } };
   fire();
   const pingTimer = window.setInterval(fire, 4000);
 
