@@ -67,3 +67,6 @@ scanner_backend_backup.js
 # Local checkouts of third-party tools; not part of this app
 /scratch/astra/
 /scratch/mast3r/
+
+# intel sunucusu bağımlılıkları (npm ci ile kurulur)
+intel/node_modules/
