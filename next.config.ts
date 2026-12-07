@@ -6,7 +6,9 @@ const nextConfig: NextConfig = {
   turbopack: {
     rules: {
       'maplibre-gl.mjs': {
-        loaders: [`${__dirname}/tools/maplibre-url-loader.cjs`],
+        // process.cwd() instead of __dirname: on Termux Next falls back to swc-wasm and
+        // compiles this config as an ES module, where __dirname does not exist.
+        loaders: [`${process.cwd()}/tools/maplibre-url-loader.cjs`],
         as: '*.js',
       },
     },
