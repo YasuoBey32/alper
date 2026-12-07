@@ -5,6 +5,7 @@
   "scripts": {
     "predev": "node tools/prepare-map-worker.mjs",
     "dev": "next dev",
+    "predev:termux": "node tools/prepare-map-worker.mjs",
     "dev:termux": "next dev --webpack",
     "prebuild": "node tools/prepare-map-worker.mjs",
     "build": "next build",
