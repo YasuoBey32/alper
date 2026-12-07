@@ -13,6 +13,16 @@ const nextConfig: NextConfig = {
       },
     },
   },
+  /* Termux (android/arm64) has no native SWC, so Turbopack can't run there and
+     `npm run dev:termux` uses Webpack. Webpack ignores the turbopack rule above,
+     so apply the same MapLibre loader here. */
+  webpack(config) {
+    config.module.rules.push({
+      test: /maplibre-gl\.mjs$/,
+      use: [`${process.cwd()}/tools/maplibre-url-loader.cjs`],
+    });
+    return config;
+  },
   /* Standalone output exists for the Docker image — the Dockerfile copies
      .next/standalone. Vercel builds its own artifacts and does not want it:
      since the 16.2.6 -> 16.3.4 bump its adapter fails packaging with
