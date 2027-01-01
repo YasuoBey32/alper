@@ -107,7 +107,6 @@ Bilgisayar olmadan ALPER'i telefonunda sunucu olarak çalıştırabilirsin (ilk 
 - 🌐 [www.yusufalper.com.tr](https://www.yusufalper.com.tr)
 - 🐙 [github.com/YasuoBey32](https://github.com/YasuoBey32)
 - 📸 [instagram.com/yyusufalp32](https://www.instagram.com/yyusufalp32)
-- ✈️ [t.me/yyusufalp32](https://t.me/yyusufalp32)
 
 > ALPER, [simplifaisoul](https://github.com/simplifaisoul) tarafından geliştirilen açık kaynak [OSIRIS](https://github.com/simplifaisoul/osiris) projesi temel alınarak kişiselleştirilmiştir (MIT Lisansı). Orijinal telif bildirimi `LICENSE` dosyasında korunmuştur.
 

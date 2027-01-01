@@ -725,7 +725,6 @@ mcp_servers:
             {[
               { href: 'https://github.com/YasuoBey32/alper', label: 'GitHub' },
               { href: 'https://www.yusufalper.com.tr', label: 'Geliştirici: Yusuf Alper' },
-              { href: 'https://t.me/yyusufalp32', label: 'Telegram' },
               { href: 'https://github.com/YasuoBey32/alper/issues', label: 'Report an issue' },{ href: 'https://github.com/simplifaisoul/osiris', label: 'Based on OSIRIS (MIT)' },
             ].map(l => (
               <a
